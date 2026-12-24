@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
 <link rel="icon" type="image/png" href="icon.png">
 <meta charset="utf-8">
@@ -67,7 +67,7 @@ zh:{tag:'浏览器中的思维导图',h1a:'把想法变成',h1b:'精美的图表
 f1t:'现代模板',f1d:'40多个模板，配色、渐变与图标丰富。',f2t:'多种布局',f2d:'鱼骨图、时间线、矩阵、组织结构图等。',f3t:'插入并调整图片',f3d:'选中图片后拖动手柄即可调整大小，就像 PowerPoint。',f4t:'隐私安全',f4d:'数据保存在您的设备上，离线也能使用。'}};
 const nl=(navigator.language||'en').slice(0,2);let L='en';
 try{L=localStorage.getItem('cm-lang')||''}catch(e){}
-if(!D[L])L=D[nl]?nl:'en';
+if(!D[L])L='en';
 function ap(l){L=l;try{localStorage.setItem('cm-lang',l)}catch(e){}document.documentElement.lang=l;document.querySelectorAll('[data-t]').forEach(e=>e.textContent=D[l][e.dataset.t]);document.getElementById('lg').value=l;document.getElementById('go').href='app.html#'+l}
 (function(){const c=document.getElementById('sky'),x=c.getContext('2d'),rm=matchMedia('(prefers-reduced-motion: reduce)').matches;let W,H,dpr,stars=[],sh=[],last=0,next=0;
 function rs(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;c.width=W*dpr;c.height=H*dpr;x.setTransform(dpr,0,0,dpr,0,0);const n=Math.round(W*H/5500);stars=Array.from({length:n},()=>({x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.4+.2,p:Math.random()*6.28,s:Math.random()*1.6+.4}))}
