@@ -30,8 +30,105 @@
     nodeGlow: true,
     nodeAnim: true,
     highContrast: false,
+    // Menu (#home) background customization
+    menuBgMode: 'default', // default | solid | gradient | image
+    menuBgImage: '',
+    menuBgColor1: '#1a1038',
+    menuBgColor2: '#4c1d95',
+    menuBgBlur: 0,
+    menuBgDim: 22,
+    activeCustomId: '',
   };
   let uiCfg = { ...DEFAULT_UI };
+
+  const CUSTOM_THEMES_KEY = 'cmx-custom-themes-v1';
+  let customThemes = [];
+
+  function loadCustomThemes() {
+    const raw = xGet(CUSTOM_THEMES_KEY, []);
+    customThemes = Array.isArray(raw) ? raw : [];
+  }
+  function saveCustomThemes() {
+    xSet(CUSTOM_THEMES_KEY, customThemes);
+  }
+  function snapshotUiCfg() {
+    const copy = { ...uiCfg };
+    delete copy.activeCustomId;
+    return copy;
+  }
+  function themeSwatch(cfg) {
+    if (!cfg) return 'linear-gradient(135deg,#e2e8f0,#f8fafc)';
+    if (cfg.menuBgMode === 'image' && cfg.menuBgImage) {
+      return `url("${cfg.menuBgImage}") center/cover no-repeat`;
+    }
+    if (cfg.bgMode === 'gradient') {
+      return `linear-gradient(${cfg.bgAngle || 135}deg, ${cfg.bgColor1 || '#eef2ff'}, ${cfg.bgColor2 || '#f8fafc'}, ${cfg.accent || '#2f6bff'})`;
+    }
+    if (cfg.bgMode === 'solid') {
+      return `linear-gradient(135deg, ${cfg.bgColor1 || '#eef2ff'} 55%, ${cfg.accent || '#2f6bff'})`;
+    }
+    return `linear-gradient(135deg, ${cfg.panel || '#f8fafc'} 45%, ${cfg.accent || '#2f6bff'})`;
+  }
+  function clearCanvasOverrides() {
+    const r = document.documentElement;
+    r.style.removeProperty('--acc');
+    r.style.removeProperty('--panel');
+    r.style.removeProperty('--ink');
+    r.style.removeProperty('--cmx-accent');
+    r.style.removeProperty('--cmx-blur');
+    r.style.removeProperty('--cmx-radius');
+    r.style.removeProperty('--cmx-shadow');
+    const vig = document.getElementById('cmx-vignette');
+    if (vig) vig.style.opacity = '0';
+    const bgl = document.getElementById('bgl');
+    if (bgl) {
+      if (bgl.dataset.cmxPrevBg != null) {
+        bgl.style.background = bgl.dataset.cmxPrevBg;
+        delete bgl.dataset.cmxPrevBg;
+      } else {
+        bgl.style.background = '';
+      }
+    }
+    const cvEl = document.getElementById('cv');
+    if (cvEl) cvEl.style.backgroundImage = '';
+    if (typeof bgcss === 'function') { try { bgcss(); } catch (_e) {} }
+    fxLastType = 'none';
+    if (fxRaf) { cancelAnimationFrame(fxRaf); fxRaf = 0; }
+    const fxc = document.getElementById('cmx-fx-canvas');
+    if (fxc) { const ctx = fxc.getContext('2d'); if (ctx) ctx.clearRect(0, 0, window.innerWidth, window.innerHeight); }
+  }
+  function applyBuiltInThemeReset() {
+    // Switching to a built-in theme disables custom overrides so EVERYTHING changes together
+    // Saved custom themes in `customThemes` remain completely untouched.
+    uiCfg = {
+      ...uiCfg,
+      enabled: false,
+      menuBgMode: 'default',
+      activeCustomId: '',
+    };
+    applyAppearance();
+    saveAppearance();
+    renderSettingsCustomThemes();
+  }
+  function applyCustomThemeById(id) {
+    const found = customThemes.find((t) => t.id === id);
+    if (!found) return;
+    uiCfg = { ...DEFAULT_UI, ...found.cfg, enabled: true, activeCustomId: found.id };
+    applyAppearance();
+    saveAppearance();
+    syncThemeActiveHighlight();
+  }
+  function syncThemeActiveHighlight() {
+    const setEl = document.getElementById('set');
+    if (!setEl) return;
+    const usingCustom = !!(uiCfg.enabled || (uiCfg.menuBgMode && uiCfg.menuBgMode !== 'default')) && !!uiCfg.activeCustomId;
+    setEl.querySelectorAll('.cmThCard[data-s]').forEach((c) => {
+      if (usingCustom) c.classList.remove('on');
+    });
+    setEl.querySelectorAll('[data-cmx-ctheme]').forEach((c) => {
+      c.classList.toggle('on', c.dataset.cmxCtheme === uiCfg.activeCustomId);
+    });
+  }
 
   const UI_PRESETS = [
     {
@@ -256,25 +353,10 @@
     document.body.classList.toggle('cmx-node-glow', !!(uiCfg.enabled && uiCfg.nodeGlow));
     document.body.classList.toggle('cmx-node-anim', !!(uiCfg.enabled && uiCfg.nodeAnim));
     document.body.classList.toggle('cmx-hc', !!(uiCfg.enabled && uiCfg.highContrast));
+    applyMenuBg();
 
     if (!uiCfg.enabled) {
-      r.style.removeProperty('--acc');
-      r.style.removeProperty('--panel');
-      r.style.removeProperty('--ink');
-      r.style.removeProperty('--cmx-accent');
-      r.style.removeProperty('--cmx-blur');
-      r.style.removeProperty('--cmx-radius');
-      r.style.removeProperty('--cmx-shadow');
-      if (vig) vig.style.opacity = '0';
-      if (bgl && bgl.dataset.cmxPrevBg != null) {
-        bgl.style.background = bgl.dataset.cmxPrevBg;
-        delete bgl.dataset.cmxPrevBg;
-      }
-      if (typeof bgcss === 'function') { try { bgcss(); } catch (_e) {} }
-      fxLastType = 'none';
-      if (fxRaf) { cancelAnimationFrame(fxRaf); fxRaf = 0; }
-      const fxc = document.getElementById('cmx-fx-canvas');
-      if (fxc) { const ctx = fxc.getContext('2d'); if (ctx) ctx.clearRect(0, 0, window.innerWidth, window.innerHeight); }
+      clearCanvasOverrides();
       return;
     }
 
@@ -330,6 +412,120 @@
     }
   }
 
+  function applyMenuBg() {
+    const home = document.getElementById('home');
+    if (!home) return;
+    let layer = document.getElementById('cmx-menu-bg');
+    let scrim = document.getElementById('cmx-menu-scrim');
+    if (!uiCfg.menuBgMode || uiCfg.menuBgMode === 'default' || (uiCfg.menuBgMode === 'image' && !uiCfg.menuBgImage)) {
+      home.classList.remove('cmx-has-menu-bg');
+      if (layer) layer.style.display = 'none';
+      if (scrim) scrim.style.display = 'none';
+      return;
+    }
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = 'cmx-menu-bg';
+      layer.style.cssText = 'position:fixed;inset:0;z-index:0;background-size:cover;background-position:center;background-repeat:no-repeat;pointer-events:none;transition:background .3s,filter .3s;';
+      home.insertBefore(layer, home.firstChild);
+    }
+    if (!scrim) {
+      scrim = document.createElement('div');
+      scrim.id = 'cmx-menu-scrim';
+      scrim.style.cssText = 'position:fixed;inset:0;z-index:0;pointer-events:none;transition:background .3s;';
+      home.insertBefore(scrim, layer.nextSibling);
+    }
+    home.classList.add('cmx-has-menu-bg');
+    layer.style.display = 'block';
+    scrim.style.display = 'block';
+    if (uiCfg.menuBgMode === 'image' && uiCfg.menuBgImage) {
+      layer.style.backgroundImage = `url("${uiCfg.menuBgImage}")`;
+      layer.style.backgroundColor = uiCfg.menuBgColor1 || '#0f172a';
+    } else if (uiCfg.menuBgMode === 'solid') {
+      layer.style.backgroundImage = 'none';
+      layer.style.backgroundColor = uiCfg.menuBgColor1 || '#1a1038';
+    } else if (uiCfg.menuBgMode === 'gradient') {
+      layer.style.backgroundImage = `linear-gradient(135deg, ${uiCfg.menuBgColor1 || '#1a1038'}, ${uiCfg.menuBgColor2 || '#4c1d95'})`;
+      layer.style.backgroundColor = 'transparent';
+    }
+    layer.style.filter = uiCfg.menuBgBlur > 0 ? `blur(${uiCfg.menuBgBlur}px) scale(1.04)` : 'none';
+    const dim = Math.max(0, Math.min(75, Number(uiCfg.menuBgDim) || 0)) / 100;
+    scrim.style.background = dim > 0 ? `rgba(8,12,24,${dim})` : 'transparent';
+  }
+
+  // Keep all festival themes visible with zero countdown tags
+  function updateFestivalVisibility() {
+    const grid = document.getElementById('cmThFest');
+    if (!grid) return;
+    const lbl = grid.previousElementSibling;
+    if (lbl && lbl.classList.contains('cmThLbl')) lbl.style.display = '';
+    grid.style.display = '';
+    const note = document.getElementById('cmx-fest-empty');
+    if (note) note.remove();
+    grid.querySelectorAll('.cmThCard[data-s]').forEach((card) => {
+      card.style.display = '';
+      const oldTag = card.querySelector('.cmx-fest-tag');
+      if (oldTag) oldTag.remove();
+    });
+  }
+
+  function renderSettingsCustomThemes() {
+    const box = document.getElementById('cmx-set-panel');
+    if (!box) return;
+    const lg = LANG();
+    const listEl = box.querySelector('#cmx-set-cthemes');
+    if (!listEl) return;
+    if (!customThemes.length) {
+      listEl.innerHTML = `<div style="font-size:12px;color:var(--mute);padding:2px 0">${lg === 'vi' ? 'Chưa có giao diện tự tạo nào. Nhấn nút bên dưới để tạo và đặt tên.' : 'No saved custom themes yet. Click below to create one.'}</div>`;
+    } else {
+      listEl.innerHTML = `<div class="cmThGrid">${customThemes.map((t) => `
+        <button type="button" class="cmThCard ${uiCfg.activeCustomId === t.id ? 'on' : ''}" data-cmx-ctheme="${escHtml(t.id)}" title="${escHtml(t.name)}">
+          <div class="cmThSw" style="background:${themeSwatch(t.cfg)}"></div>
+          <span>${escHtml(t.name)}</span>
+        </button>
+      `).join('')}</div>`;
+    }
+    syncThemeActiveHighlight();
+  }
+
+  function injectSettingsControls() {
+    const setWrap = document.querySelector('#set > div');
+    if (!setWrap) return;
+    let box = document.getElementById('cmx-set-panel');
+    if (!box) {
+      const lg = LANG();
+      box = document.createElement('div');
+      box.id = 'cmx-set-panel';
+      box.style.cssText = 'margin:14px 0;padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--soft);display:flex;flex-direction:column;gap:10px;';
+      box.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div style="font-size:13px;font-weight:700">✨ ${lg === 'vi' ? 'Giao diện tự tạo' : lg === 'zh' ? '自定义主题' : 'Custom Themes'}</div>
+          <button type="button" class="cmx-btn pri sm" id="cmx-set-open-ui">🎨 ${lg === 'vi' ? 'Tùy chỉnh giao diện' : lg === 'zh' ? '自定义外观' : 'Customize Appearance'}</button>
+        </div>
+        <div id="cmx-set-cthemes"></div>
+      `;
+      const natGrid = document.getElementById('cmThNat');
+      if (natGrid && natGrid.parentNode === setWrap) {
+        setWrap.insertBefore(box, natGrid.nextSibling);
+      } else {
+        setWrap.appendChild(box);
+      }
+      box.querySelector('#cmx-set-open-ui').onclick = () => {
+        const setEl = document.getElementById('set');
+        if (setEl) setEl.style.display = 'none';
+        openAppearanceModal('canvas');
+      };
+      box.addEventListener('click', (e) => {
+        const ct = e.target.closest('[data-cmx-ctheme]');
+        if (ct) {
+          applyCustomThemeById(ct.dataset.cmxCtheme);
+          xToast(LANG() === 'vi' ? 'Đã áp dụng giao diện tự tạo' : 'Custom theme applied');
+        }
+      });
+    }
+    renderSettingsCustomThemes();
+  }
+
   function loadAppearance() {
     const saved = xGet(UI_KEY, null);
     if (saved && typeof saved === 'object') {
@@ -342,101 +538,242 @@
     xSet(UI_KEY, uiCfg);
   }
 
-  function openAppearanceModal() {
+  const MENU_BG_PRESETS = [
+    { name: { vi: 'Đêm Tím', en: 'Midnight Violet', zh: '午夜紫' }, c1: '#0f172a', c2: '#4c1d95', dim: 18 },
+    { name: { vi: 'Biển Sáng', en: 'Ocean Breeze', zh: '海风蓝' }, c1: '#0284c7', c2: '#67e8f9', dim: 10 },
+    { name: { vi: 'Hoàng Hôn', en: 'Sunset Glow', zh: '落日余晖' }, c1: '#f97316', c2: '#be185d', dim: 16 },
+    { name: { vi: 'Rừng Sương', en: 'Misty Forest', zh: '雾林绿' }, c1: '#064e3b', c2: '#10b981', dim: 18 },
+    { name: { vi: 'Anh Đào', en: 'Soft Blossom', zh: '柔粉樱' }, c1: '#fdf2f8', c2: '#fbcfe8', dim: 0 },
+    { name: { vi: 'Giấy Ấm', en: 'Warm Paper', zh: '暖米纸' }, c1: '#fefce8', c2: '#fed7aa', dim: 0 },
+  ];
+
+  function downscaleWallpaperFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('READ_ERR'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('IMG_ERR'));
+        img.onload = () => {
+          const maxDim = 1600;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            const s = maxDim / Math.max(w, h);
+            w = Math.round(w * s);
+            h = Math.round(h * s);
+          }
+          const c = document.createElement('canvas');
+          c.width = w;
+          c.height = h;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          try {
+            resolve(c.toDataURL('image/jpeg', 0.82));
+          } catch (_e) {
+            resolve(reader.result);
+          }
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function openAppearanceModal(initialTab) {
     const ov = createOverlay('cmx-ui-ov');
     const lg = LANG();
+    let tab = initialTab === 'menu' ? 'menu' : 'canvas';
+    let draftName = (() => {
+      const cur = customThemes.find((t) => t.id === uiCfg.activeCustomId);
+      return cur ? cur.name : '';
+    })();
+
+    const menuPrevStyle = () => {
+      if (uiCfg.menuBgMode === 'image' && uiCfg.menuBgImage) {
+        return `background-image:url("${uiCfg.menuBgImage}");background-size:cover;background-position:center;filter:blur(${Math.min(8, Math.round((uiCfg.menuBgBlur || 0) / 2))}px);`;
+      }
+      if (uiCfg.menuBgMode === 'solid') return `background:${uiCfg.menuBgColor1 || '#1a1038'};`;
+      if (uiCfg.menuBgMode === 'gradient') return `background:linear-gradient(135deg, ${uiCfg.menuBgColor1 || '#1a1038'}, ${uiCfg.menuBgColor2 || '#4c1d95'});`;
+      return `background:linear-gradient(135deg, var(--soft), var(--panel));`;
+    };
+
     const renderUi = () => {
+      const activeCustom = customThemes.find((t) => t.id === uiCfg.activeCustomId) || null;
       ov.innerHTML = `
         <div class="cmx-dialog lg">
           <div class="cmx-hd">
             <div>
-              <h3>🎨 ${lg === 'vi' ? 'Tự chỉnh giao diện' : lg === 'zh' ? '自定义外观' : 'Custom Appearance'}</h3>
-              <div class="cmx-hd-sub">${lg === 'vi' ? 'Tùy biến màu sắc, nền ngoài, họa tiết và hiệu ứng động theo ý thích.' : 'Customize colors, outer backdrop, patterns and live effects.'}</div>
+              <h3>🎨 ${lg === 'vi' ? 'Tùy chỉnh giao diện' : lg === 'zh' ? '自定义外观' : 'Custom Appearance'}</h3>
+              <div class="cmx-hd-sub">${lg === 'vi' ? 'Tạo và đặt tên nhiều giao diện riêng (màu sắc, hiệu ứng & hình nền menu).' : 'Create & name multiple custom themes (colors, effects & menu wallpaper).'}</div>
             </div>
             <button type="button" class="cmx-btn ghost icon" data-ui-close>✕</button>
           </div>
           <div class="cmx-bd">
-            <div class="cmx-row" style="justify-content:space-between;margin-bottom:14px">
-              <label class="cmx-toggle">
-                <input type="checkbox" id="cmx-ui-on" ${uiCfg.enabled ? 'checked' : ''}>
-                <span>${lg === 'vi' ? 'Bật giao diện tùy chỉnh' : 'Enable custom appearance'}</span>
-              </label>
-              <button type="button" class="cmx-btn sm" data-ui-reset>↺ ${lg === 'vi' ? 'Đặt lại mặc định' : 'Reset default'}</button>
-            </div>
-
-            <div class="cmx-field">
-              <label>${lg === 'vi' ? 'Mẫu phối màu & hiệu ứng nhanh' : 'Quick presets'}</label>
-              <div class="cmx-sw-grid">
-                ${UI_PRESETS.map((p, i) => `
-                  <button type="button" class="cmx-preset-card" data-ui-preset="${i}">
-                    <div class="cmx-preset-sw" style="background:${p.sw}"></div>
-                    <span>${escHtml(p.name[lg] || p.name.vi)}</span>
-                  </button>`).join('')}
+            <div class="cmx-ctheme-bar">
+              <div class="cmx-ctheme-save">
+                <input type="text" class="cmx-inp" id="cmx-ct-name" placeholder="${lg === 'vi' ? 'Đặt tên giao diện (vd: Học đêm tím)...' : 'Theme name...'}" value="${escHtml(draftName)}">
+                ${activeCustom ? `<button type="button" class="cmx-btn pri sm" data-ct-update>💾 ${lg === 'vi' ? 'Lưu đè' : 'Update'}</button>` : ''}
+                <button type="button" class="cmx-btn ${activeCustom ? '' : 'pri'} sm" data-ct-save-new>＋ ${lg === 'vi' ? 'Lưu thành mới' : 'Save as new'}</button>
               </div>
-            </div>
-
-            <div class="cmx-field" style="margin-top:16px">
-              <label>${lg === 'vi' ? 'Màu sắc chính' : 'Colors'}</label>
-              <div class="cmx-color-row">
-                <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu nhấn' : 'Accent'}</span><input type="color" data-ui-c="accent" value="${escHtml(uiCfg.accent || '#2f6bff')}"></div>
-                <div class="cmx-color-item"><span>${lg === 'vi' ? 'Thanh/Hộp' : 'Panel'}</span><input type="color" data-ui-c="panel" value="${escHtml(uiCfg.panel || '#ffffff')}"></div>
-                <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu chữ' : 'Text'}</span><input type="color" data-ui-c="ink" value="${escHtml(uiCfg.ink || '#1d2433')}"></div>
-              </div>
-            </div>
-
-            <div class="cmx-field" style="margin-top:14px">
-              <label>${lg === 'vi' ? 'Nền ngoài (Canvas Backdrop)' : 'Outer background'}</label>
-              <div class="cmx-row" style="margin-bottom:10px">
-                <select class="cmx-sel" id="cmx-ui-bgmode" style="width:180px">
-                  <option value="none" ${uiCfg.bgMode === 'none' ? 'selected' : ''}>${lg === 'vi' ? 'Theo theme gốc' : 'Theme default'}</option>
-                  <option value="solid" ${uiCfg.bgMode === 'solid' ? 'selected' : ''}>${lg === 'vi' ? 'Màu đơn sắc' : 'Solid color'}</option>
-                  <option value="gradient" ${uiCfg.bgMode === 'gradient' ? 'selected' : ''}>${lg === 'vi' ? 'Gradient đa sắc' : 'Gradient'}</option>
-                </select>
-                <select class="cmx-sel" id="cmx-ui-pat" style="width:180px">
-                  <option value="keep" ${uiCfg.pattern === 'keep' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: mặc định' : 'Pattern: default'}</option>
-                  <option value="none" ${uiCfg.pattern === 'none' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: trơn' : 'Pattern: none'}</option>
-                  <option value="dot" ${uiCfg.pattern === 'dot' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: chấm bi' : 'Pattern: dots'}</option>
-                  <option value="grid" ${uiCfg.pattern === 'grid' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: lưới' : 'Pattern: grid'}</option>
-                  <option value="line" ${uiCfg.pattern === 'line' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: kẻ ngang' : 'Pattern: lines'}</option>
-                </select>
-              </div>
-              ${uiCfg.bgMode !== 'none' ? `
-                <div class="cmx-color-row" style="margin-bottom:10px">
-                  <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu nền 1' : 'Color 1'}</span><input type="color" data-ui-c="bgColor1" value="${escHtml(uiCfg.bgColor1)}"></div>
-                  ${uiCfg.bgMode === 'gradient' ? `
-                    <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu nền 2' : 'Color 2'}</span><input type="color" data-ui-c="bgColor2" value="${escHtml(uiCfg.bgColor2)}"></div>
-                    <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu nền 3' : 'Color 3'}</span><input type="color" data-ui-c="bgColor3" value="${escHtml(uiCfg.bgColor3)}"></div>
-                  ` : ''}
+              ${customThemes.length ? `
+                <div class="cmx-ctheme-list">
+                  ${customThemes.map((ct) => `
+                    <div class="cmx-ctheme-item ${uiCfg.activeCustomId === ct.id ? 'on' : ''}" data-ct-load="${escHtml(ct.id)}">
+                      <span class="cmx-ctheme-sw" style="background:${themeSwatch(ct.cfg)}"></span>
+                      <span class="cmx-ctheme-title">${escHtml(ct.name)}</span>
+                      <button type="button" class="cmx-ctheme-del" data-ct-del="${escHtml(ct.id)}" title="${lg === 'vi' ? 'Xóa giao diện' : 'Delete theme'}">✕</button>
+                    </div>
+                  `).join('')}
                 </div>
-                ${uiCfg.bgMode === 'gradient' ? `
-                  <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Góc gradient' : 'Gradient angle'}</span><input type="range" min="0" max="360" data-ui-r="bgAngle" value="${uiCfg.bgAngle}"><span class="val">${uiCfg.bgAngle}°</span></div>
-                ` : ''}
               ` : ''}
             </div>
 
-            <div class="cmx-field" style="margin-top:14px">
-              <label>${lg === 'vi' ? 'Hiệu ứng nền động & Kính mờ' : 'Effects & Glassmorphism'}</label>
-              <div class="cmx-row" style="margin-bottom:12px">
-                <select class="cmx-sel" id="cmx-ui-fx" style="width:220px">
-                  <option value="none" ${uiCfg.fx === 'none' ? 'selected' : ''}>${lg === 'vi' ? 'Không hiệu ứng động' : 'No particles'}</option>
-                  <option value="stars" ${uiCfg.fx === 'stars' ? 'selected' : ''}>✨ ${lg === 'vi' ? 'Sao lấp lánh' : 'Twinkling stars'}</option>
-                  <option value="snow" ${uiCfg.fx === 'snow' ? 'selected' : ''}>❄️ ${lg === 'vi' ? 'Tuyết rơi' : 'Snowfall'}</option>
-                  <option value="sakura" ${uiCfg.fx === 'sakura' ? 'selected' : ''}>🌸 ${lg === 'vi' ? 'Hoa anh đào' : 'Sakura petals'}</option>
-                  <option value="bubbles" ${uiCfg.fx === 'bubbles' ? 'selected' : ''}>🫧 ${lg === 'vi' ? 'Bong bóng nổi' : 'Floating bubbles'}</option>
-                  <option value="fireflies" ${uiCfg.fx === 'fireflies' ? 'selected' : ''}>🌟 ${lg === 'vi' ? 'Đom đóm ánh sáng' : 'Fireflies'}</option>
-                  <option value="aurora" ${uiCfg.fx === 'aurora' ? 'selected' : ''}>🌌 ${lg === 'vi' ? 'Sóng cực quang' : 'Aurora waves'}</option>
-                </select>
-              </div>
-              <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Mật độ hiệu ứng' : 'FX intensity'}</span><input type="range" min="15" max="100" data-ui-r="fxIntensity" value="${uiCfg.fxIntensity}"><span class="val">${uiCfg.fxIntensity}%</span></div>
-              <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Độ mờ kính (Blur)' : 'Glass blur'}</span><input type="range" min="0" max="24" data-ui-r="blur" value="${uiCfg.blur}"><span class="val">${uiCfg.blur}px</span></div>
-              <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Bo góc giao diện' : 'Corner radius'}</span><input type="range" min="6" max="24" data-ui-r="radius" value="${uiCfg.radius}"><span class="val">${uiCfg.radius}px</span></div>
-              <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Độ đổ bóng' : 'Shadow depth'}</span><input type="range" min="0" max="60" data-ui-r="shadow" value="${uiCfg.shadow}"><span class="val">${uiCfg.shadow}px</span></div>
-              <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Tối viền (Vignette)' : 'Vignette'}</span><input type="range" min="0" max="60" data-ui-r="vignette" value="${uiCfg.vignette}"><span class="val">${uiCfg.vignette}%</span></div>
-              <div class="cmx-row" style="margin-top:8px">
-                <label class="cmx-toggle"><input type="checkbox" data-ui-chk="nodeGlow" ${uiCfg.nodeGlow ? 'checked' : ''}><span>${lg === 'vi' ? 'Phát sáng khi di chuột vào ô' : 'Node hover glow'}</span></label>
-                <label class="cmx-toggle"><input type="checkbox" data-ui-chk="highContrast" ${uiCfg.highContrast ? 'checked' : ''}><span>${lg === 'vi' ? 'Tăng tương phản' : 'High contrast'}</span></label>
-              </div>
+            <div class="cmx-seg" style="margin:14px 0 16px">
+              <button type="button" class="${tab === 'canvas' ? 'on' : ''}" data-ui-tab="canvas">🎨 ${lg === 'vi' ? 'Sơ đồ & Hiệu ứng' : lg === 'zh' ? '画布与特效' : 'Canvas & Effects'}</button>
+              <button type="button" class="${tab === 'menu' ? 'on' : ''}" data-ui-tab="menu">🖼 ${lg === 'vi' ? 'Hình nền Menu' : lg === 'zh' ? '菜单壁纸' : 'Menu Wallpaper'}</button>
             </div>
+
+            ${tab === 'canvas' ? `
+              <div class="cmx-row" style="justify-content:space-between;margin-bottom:14px">
+                <label class="cmx-toggle">
+                  <input type="checkbox" id="cmx-ui-on" ${uiCfg.enabled ? 'checked' : ''}>
+                  <span>${lg === 'vi' ? 'Bật giao diện tùy chỉnh' : 'Enable custom appearance'}</span>
+                </label>
+                <button type="button" class="cmx-btn sm" data-ui-reset="canvas">↺ ${lg === 'vi' ? 'Đặt lại mặc định' : 'Reset default'}</button>
+              </div>
+
+              <div class="cmx-field">
+                <label>${lg === 'vi' ? 'Mẫu phối màu & hiệu ứng nhanh' : 'Quick presets'}</label>
+                <div class="cmx-sw-grid">
+                  ${UI_PRESETS.map((p, i) => `
+                    <button type="button" class="cmx-preset-card" data-ui-preset="${i}">
+                      <div class="cmx-preset-sw" style="background:${p.sw}"></div>
+                      <span>${escHtml(p.name[lg] || p.name.vi)}</span>
+                    </button>`).join('')}
+                </div>
+              </div>
+
+              <div class="cmx-field" style="margin-top:16px">
+                <label>${lg === 'vi' ? 'Màu sắc chính' : 'Colors'}</label>
+                <div class="cmx-color-row">
+                  <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu nhấn' : 'Accent'}</span><input type="color" data-ui-c="accent" value="${escHtml(uiCfg.accent || '#2f6bff')}"></div>
+                  <div class="cmx-color-item"><span>${lg === 'vi' ? 'Thanh/Hộp' : 'Panel'}</span><input type="color" data-ui-c="panel" value="${escHtml(uiCfg.panel || '#ffffff')}"></div>
+                  <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu chữ' : 'Text'}</span><input type="color" data-ui-c="ink" value="${escHtml(uiCfg.ink || '#1d2433')}"></div>
+                </div>
+              </div>
+
+              <div class="cmx-field" style="margin-top:14px">
+                <label>${lg === 'vi' ? 'Nền ngoài (Canvas Backdrop)' : 'Outer background'}</label>
+                <div class="cmx-row" style="margin-bottom:10px">
+                  <select class="cmx-sel" id="cmx-ui-bgmode" style="width:180px">
+                    <option value="none" ${uiCfg.bgMode === 'none' ? 'selected' : ''}>${lg === 'vi' ? 'Theo theme gốc' : 'Theme default'}</option>
+                    <option value="solid" ${uiCfg.bgMode === 'solid' ? 'selected' : ''}>${lg === 'vi' ? 'Màu đơn sắc' : 'Solid color'}</option>
+                    <option value="gradient" ${uiCfg.bgMode === 'gradient' ? 'selected' : ''}>${lg === 'vi' ? 'Gradient đa sắc' : 'Gradient'}</option>
+                  </select>
+                  <select class="cmx-sel" id="cmx-ui-pat" style="width:180px">
+                    <option value="keep" ${uiCfg.pattern === 'keep' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: mặc định' : 'Pattern: default'}</option>
+                    <option value="none" ${uiCfg.pattern === 'none' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: trơn' : 'Pattern: none'}</option>
+                    <option value="dot" ${uiCfg.pattern === 'dot' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: chấm bi' : 'Pattern: dots'}</option>
+                    <option value="grid" ${uiCfg.pattern === 'grid' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: lưới' : 'Pattern: grid'}</option>
+                    <option value="line" ${uiCfg.pattern === 'line' ? 'selected' : ''}>${lg === 'vi' ? 'Họa tiết: kẻ ngang' : 'Pattern: lines'}</option>
+                  </select>
+                </div>
+                ${uiCfg.bgMode !== 'none' ? `
+                  <div class="cmx-color-row" style="margin-bottom:10px">
+                    <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu nền 1' : 'Color 1'}</span><input type="color" data-ui-c="bgColor1" value="${escHtml(uiCfg.bgColor1)}"></div>
+                    ${uiCfg.bgMode === 'gradient' ? `
+                      <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu nền 2' : 'Color 2'}</span><input type="color" data-ui-c="bgColor2" value="${escHtml(uiCfg.bgColor2)}"></div>
+                      <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu nền 3' : 'Color 3'}</span><input type="color" data-ui-c="bgColor3" value="${escHtml(uiCfg.bgColor3)}"></div>
+                    ` : ''}
+                  </div>
+                  ${uiCfg.bgMode === 'gradient' ? `
+                    <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Góc gradient' : 'Gradient angle'}</span><input type="range" min="0" max="360" data-ui-r="bgAngle" value="${uiCfg.bgAngle}"><span class="val">${uiCfg.bgAngle}°</span></div>
+                  ` : ''}
+                ` : ''}
+              </div>
+
+              <div class="cmx-field" style="margin-top:14px">
+                <label>${lg === 'vi' ? 'Hiệu ứng nền động & Kính mờ' : 'Effects & Glassmorphism'}</label>
+                <div class="cmx-row" style="margin-bottom:12px">
+                  <select class="cmx-sel" id="cmx-ui-fx" style="width:220px">
+                    <option value="none" ${uiCfg.fx === 'none' ? 'selected' : ''}>${lg === 'vi' ? 'Không hiệu ứng động' : 'No particles'}</option>
+                    <option value="stars" ${uiCfg.fx === 'stars' ? 'selected' : ''}>✨ ${lg === 'vi' ? 'Sao lấp lánh' : 'Twinkling stars'}</option>
+                    <option value="snow" ${uiCfg.fx === 'snow' ? 'selected' : ''}>❄️ ${lg === 'vi' ? 'Tuyết rơi' : 'Snowfall'}</option>
+                    <option value="sakura" ${uiCfg.fx === 'sakura' ? 'selected' : ''}>🌸 ${lg === 'vi' ? 'Hoa anh đào' : 'Sakura petals'}</option>
+                    <option value="bubbles" ${uiCfg.fx === 'bubbles' ? 'selected' : ''}>🫧 ${lg === 'vi' ? 'Bong bóng nổi' : 'Floating bubbles'}</option>
+                    <option value="fireflies" ${uiCfg.fx === 'fireflies' ? 'selected' : ''}>🌟 ${lg === 'vi' ? 'Đom đóm ánh sáng' : 'Fireflies'}</option>
+                    <option value="aurora" ${uiCfg.fx === 'aurora' ? 'selected' : ''}>🌌 ${lg === 'vi' ? 'Sóng cực quang' : 'Aurora waves'}</option>
+                  </select>
+                </div>
+                <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Mật độ hiệu ứng' : 'FX intensity'}</span><input type="range" min="15" max="100" data-ui-r="fxIntensity" value="${uiCfg.fxIntensity}"><span class="val">${uiCfg.fxIntensity}%</span></div>
+                <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Độ mờ kính (Blur)' : 'Glass blur'}</span><input type="range" min="0" max="24" data-ui-r="blur" value="${uiCfg.blur}"><span class="val">${uiCfg.blur}px</span></div>
+                <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Bo góc giao diện' : 'Corner radius'}</span><input type="range" min="6" max="24" data-ui-r="radius" value="${uiCfg.radius}"><span class="val">${uiCfg.radius}px</span></div>
+                <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Độ đổ bóng' : 'Shadow depth'}</span><input type="range" min="0" max="60" data-ui-r="shadow" value="${uiCfg.shadow}"><span class="val">${uiCfg.shadow}px</span></div>
+                <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Tối viền (Vignette)' : 'Vignette'}</span><input type="range" min="0" max="60" data-ui-r="vignette" value="${uiCfg.vignette}"><span class="val">${uiCfg.vignette}%</span></div>
+                <div class="cmx-row" style="margin-top:8px">
+                  <label class="cmx-toggle"><input type="checkbox" data-ui-chk="nodeGlow" ${uiCfg.nodeGlow ? 'checked' : ''}><span>${lg === 'vi' ? 'Phát sáng khi di chuột vào ô' : 'Node hover glow'}</span></label>
+                  <label class="cmx-toggle"><input type="checkbox" data-ui-chk="highContrast" ${uiCfg.highContrast ? 'checked' : ''}><span>${lg === 'vi' ? 'Tăng tương phản' : 'High contrast'}</span></label>
+                </div>
+              </div>
+            ` : `
+              <div class="cmx-menu-prev">
+                <div class="cmx-menu-prev-bg" id="cmx-menu-prev-bg" style="${menuPrevStyle()}"></div>
+                <div class="cmx-menu-prev-scrim" id="cmx-menu-prev-scrim" style="background:rgba(8,12,24,${(Math.max(0, Math.min(75, Number(uiCfg.menuBgDim) || 0)) / 100).toFixed(2)})"></div>
+                <div class="cmx-menu-prev-ui">
+                  <div style="font-weight:800;font-size:15px">⏱ ClockMind</div>
+                  <div class="cmx-menu-prev-cards"><span></span><span></span><span></span></div>
+                </div>
+              </div>
+
+              <div class="cmx-row" style="justify-content:space-between;margin:14px 0 10px">
+                <select class="cmx-sel" id="cmx-menu-mode" style="width:210px">
+                  <option value="default" ${uiCfg.menuBgMode === 'default' ? 'selected' : ''}>${lg === 'vi' ? 'Theo theme gốc' : 'Theme default'}</option>
+                  <option value="solid" ${uiCfg.menuBgMode === 'solid' ? 'selected' : ''}>${lg === 'vi' ? 'Màu đơn sắc' : 'Solid color'}</option>
+                  <option value="gradient" ${uiCfg.menuBgMode === 'gradient' ? 'selected' : ''}>${lg === 'vi' ? 'Gradient đa sắc' : 'Gradient'}</option>
+                  <option value="image" ${uiCfg.menuBgMode === 'image' ? 'selected' : ''}>${lg === 'vi' ? 'Ảnh nền tự tải lên' : 'Uploaded image'}</option>
+                </select>
+                <button type="button" class="cmx-btn sm" data-ui-reset="menu">↺ ${lg === 'vi' ? 'Về hình nền gốc' : 'Reset wallpaper'}</button>
+              </div>
+
+              <div class="cmx-field">
+                <label>${lg === 'vi' ? 'Tải ảnh nền từ máy' : 'Upload wallpaper image'}</label>
+                <div class="cmx-row">
+                  <label class="cmx-btn pri sm" style="cursor:pointer">
+                    📤 ${lg === 'vi' ? 'Chọn ảnh...' : 'Choose image...'}
+                    <input type="file" id="cmx-menu-file" accept="image/*" style="display:none">
+                  </label>
+                  ${uiCfg.menuBgImage ? `<button type="button" class="cmx-btn sm danger" data-menu-clear-img>🗑 ${lg === 'vi' ? 'Gỡ ảnh' : 'Remove image'}</button>` : `<span style="font-size:12px;color:var(--mute)">${lg === 'vi' ? 'Hỗ trợ JPG, PNG, WebP (tự nén nhẹ)' : 'Supports JPG, PNG, WebP (auto-compressed)'}</span>`}
+                </div>
+              </div>
+
+              <div class="cmx-field" style="margin-top:14px">
+                <label>${lg === 'vi' ? 'Bảng màu nền menu nhanh' : 'Quick Menu Wallpapers'}</label>
+                <div class="cmx-sw-grid">
+                  ${MENU_BG_PRESETS.map((p, i) => `
+                    <button type="button" class="cmx-preset-card" data-menu-preset="${i}">
+                      <div class="cmx-preset-sw" style="background:linear-gradient(135deg, ${p.c1}, ${p.c2})"></div>
+                      <span>${escHtml(p.name[lg] || p.name.vi)}</span>
+                    </button>`).join('')}
+                </div>
+              </div>
+
+              ${(uiCfg.menuBgMode === 'solid' || uiCfg.menuBgMode === 'gradient') ? `
+                <div class="cmx-field" style="margin-top:14px">
+                  <label>${lg === 'vi' ? 'Tùy chọn màu nền' : 'Wallpaper colors'}</label>
+                  <div class="cmx-color-row">
+                    <div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu 1' : 'Color 1'}</span><input type="color" data-menu-c="menuBgColor1" value="${escHtml(uiCfg.menuBgColor1 || '#1a1038')}"></div>
+                    ${uiCfg.menuBgMode === 'gradient' ? `<div class="cmx-color-item"><span>${lg === 'vi' ? 'Màu 2' : 'Color 2'}</span><input type="color" data-menu-c="menuBgColor2" value="${escHtml(uiCfg.menuBgColor2 || '#4c1d95')}"></div>` : ''}
+                  </div>
+                </div>
+              ` : ''}
+
+              <div class="cmx-field" style="margin-top:14px">
+                <label>${lg === 'vi' ? 'Độ mờ & Độ tối lớp phủ' : 'Blur & Scrim'}</label>
+                <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Làm mờ ảnh (Blur)' : 'Background blur'}</span><input type="range" min="0" max="20" data-menu-r="menuBgBlur" value="${uiCfg.menuBgBlur || 0}"><span class="val">${uiCfg.menuBgBlur || 0}px</span></div>
+                <div class="cmx-slider-row"><span>${lg === 'vi' ? 'Lớp tối (dễ đọc chữ)' : 'Dim overlay'}</span><input type="range" min="0" max="75" data-menu-r="menuBgDim" value="${uiCfg.menuBgDim || 0}"><span class="val">${uiCfg.menuBgDim || 0}%</span></div>
+              </div>
+            `}
           </div>
           <div class="cmx-ft">
             <span style="font-size:12px;color:var(--mute)">${lg === 'vi' ? 'Tự động lưu ngay trên trình duyệt' : 'Auto-saved locally'}</span>
@@ -445,12 +782,22 @@
           </div>
         </div>`;
     };
+
+    const syncMenuPreview = () => {
+      const bg = ov.querySelector('#cmx-menu-prev-bg');
+      const sc = ov.querySelector('#cmx-menu-prev-scrim');
+      if (bg) bg.setAttribute('style', menuPrevStyle());
+      if (sc) sc.style.background = `rgba(8,12,24,${(Math.max(0, Math.min(75, Number(uiCfg.menuBgDim) || 0)) / 100).toFixed(2)})`;
+    };
+
     renderUi();
     ov.classList.add('open');
 
     ov.oninput = (e) => {
       const t = e.target;
-      if (t.dataset.uiC) {
+      if (t.id === 'cmx-ct-name') {
+        draftName = t.value;
+      } else if (t.dataset.uiC) {
         uiCfg.enabled = true;
         uiCfg[t.dataset.uiC] = t.value;
         applyAppearance();
@@ -462,30 +809,184 @@
         if (valEl) valEl.textContent = t.value + (t.dataset.uiR === 'bgAngle' ? '°' : (t.dataset.uiR === 'fxIntensity' || t.dataset.uiR === 'vignette') ? '%' : 'px');
         applyAppearance();
         saveAppearance();
+      } else if (t.dataset.menuC) {
+        uiCfg[t.dataset.menuC] = t.value;
+        applyMenuBg();
+        syncMenuPreview();
+        saveAppearance();
+      } else if (t.dataset.menuR) {
+        uiCfg[t.dataset.menuR] = Number(t.value);
+        const valEl = t.parentNode.querySelector('.val');
+        if (valEl) valEl.textContent = t.value + (t.dataset.menuR === 'menuBgDim' ? '%' : 'px');
+        applyMenuBg();
+        syncMenuPreview();
+        saveAppearance();
       }
     };
     ov.onchange = (e) => {
       const t = e.target;
-      if (t.id === 'cmx-ui-on') { uiCfg.enabled = t.checked; applyAppearance(); saveAppearance(); }
+      if (t.id === 'cmx-ui-on') { uiCfg.enabled = t.checked; applyAppearance(); saveAppearance(); renderSettingsCustomThemes(); }
       else if (t.id === 'cmx-ui-bgmode') { uiCfg.enabled = true; uiCfg.bgMode = t.value; applyAppearance(); saveAppearance(); renderUi(); }
       else if (t.id === 'cmx-ui-pat') { uiCfg.enabled = true; uiCfg.pattern = t.value; applyAppearance(); saveAppearance(); }
       else if (t.id === 'cmx-ui-fx') { uiCfg.enabled = true; uiCfg.fx = t.value; applyAppearance(); saveAppearance(); }
       else if (t.dataset.uiChk) { uiCfg.enabled = true; uiCfg[t.dataset.uiChk] = t.checked; applyAppearance(); saveAppearance(); }
+      else if (t.id === 'cmx-menu-mode') {
+        uiCfg.menuBgMode = t.value;
+        applyMenuBg();
+        saveAppearance();
+        renderUi();
+      } else if (t.id === 'cmx-menu-file' && t.files && t.files[0]) {
+        const file = t.files[0];
+        downscaleWallpaperFile(file).then((dataUrl) => {
+          uiCfg.menuBgMode = 'image';
+          uiCfg.menuBgImage = dataUrl;
+          if (!uiCfg.menuBgDim) uiCfg.menuBgDim = 15;
+          applyMenuBg();
+          saveAppearance();
+          renderUi();
+          xToast(lg === 'vi' ? 'Đã cập nhật hình nền menu' : 'Menu wallpaper updated');
+        }).catch(() => {
+          xToast(lg === 'vi' ? 'Không đọc được ảnh này' : 'Could not load image');
+        });
+      }
     };
     ov.onclick = (e) => {
       const t = e.target;
-      if (t === ov || t.closest('[data-ui-close]')) { ov.classList.remove('open'); return; }
-      if (t.closest('[data-ui-reset]')) {
-        uiCfg = { ...DEFAULT_UI };
+      if (t === ov || t.closest('[data-ui-close]')) {
+        ov.classList.remove('open');
+        renderSettingsCustomThemes();
+        return;
+      }
+      const tb = t.closest('[data-ui-tab]');
+      if (tb) { tab = tb.dataset.uiTab; renderUi(); return; }
+      if (t.closest('[data-ct-save-new]')) {
+        const cleanName = (draftName || '').trim() || (lg === 'vi' ? `Giao diện ${customThemes.length + 1}` : `Theme ${customThemes.length + 1}`);
+        const newId = makeId('ct');
+        uiCfg.enabled = true;
+        uiCfg.activeCustomId = newId;
+        customThemes.push({ id: newId, name: cleanName, cfg: snapshotUiCfg() });
+        draftName = cleanName;
+        saveCustomThemes();
         applyAppearance();
         saveAppearance();
+        renderSettingsCustomThemes();
         renderUi();
-        xToast(LANG() === 'vi' ? 'Đã đặt lại giao diện mặc định' : 'Appearance reset');
+        xToast(lg === 'vi' ? `Đã lưu "${cleanName}"` : `Saved "${cleanName}"`);
+        return;
+      }
+      if (t.closest('[data-ct-update]')) {
+        const idx = customThemes.findIndex((x) => x.id === uiCfg.activeCustomId);
+        if (idx >= 0) {
+          const cleanName = (draftName || '').trim() || customThemes[idx].name;
+          uiCfg.enabled = true;
+          customThemes[idx] = { ...customThemes[idx], name: cleanName, cfg: snapshotUiCfg() };
+          draftName = cleanName;
+          saveCustomThemes();
+          applyAppearance();
+          saveAppearance();
+          renderSettingsCustomThemes();
+          renderUi();
+          xToast(lg === 'vi' ? `Đã cập nhật "${cleanName}"` : `Updated "${cleanName}"`);
+        }
+        return;
+      }
+      const ctDel = t.closest('[data-ct-del]');
+      if (ctDel) {
+        e.stopPropagation();
+        const delId = ctDel.dataset.ctDel;
+        const found = customThemes.find((x) => x.id === delId);
+        if (!found) return;
+        xConfirm(lg === 'vi' ? `Xóa giao diện "${found.name}"?` : `Delete theme "${found.name}"?`, { danger: true }).then((ok) => {
+          if (!ok) return;
+          customThemes = customThemes.filter((x) => x.id !== delId);
+          if (uiCfg.activeCustomId === delId) {
+            uiCfg.activeCustomId = '';
+            draftName = '';
+            saveAppearance();
+          }
+          saveCustomThemes();
+          renderSettingsCustomThemes();
+          renderUi();
+          xToast(lg === 'vi' ? 'Đã xóa giao diện' : 'Theme deleted');
+        });
+        return;
+      }
+      const ctLoad = t.closest('[data-ct-load]');
+      if (ctLoad) {
+        const id = ctLoad.dataset.ctLoad;
+        const found = customThemes.find((x) => x.id === id);
+        if (found) {
+          applyCustomThemeById(id);
+          draftName = found.name;
+          renderSettingsCustomThemes();
+          renderUi();
+          xToast(lg === 'vi' ? `Đã chọn "${found.name}"` : `Applied "${found.name}"`);
+        }
+        return;
+      }
+      const rst = t.closest('[data-ui-reset]');
+      if (rst) {
+        if (rst.dataset.uiReset === 'menu') {
+          uiCfg.menuBgMode = 'default';
+          uiCfg.menuBgImage = '';
+          uiCfg.menuBgBlur = 0;
+          uiCfg.menuBgDim = 0;
+          applyMenuBg();
+          saveAppearance();
+          renderUi();
+          xToast(lg === 'vi' ? 'Đã về hình nền menu gốc' : 'Menu wallpaper reset');
+        } else {
+          const keepMenu = {
+            menuBgMode: uiCfg.menuBgMode,
+            menuBgImage: uiCfg.menuBgImage,
+            menuBgColor1: uiCfg.menuBgColor1,
+            menuBgColor2: uiCfg.menuBgColor2,
+            menuBgBlur: uiCfg.menuBgBlur,
+            menuBgDim: uiCfg.menuBgDim,
+          };
+          uiCfg = { ...DEFAULT_UI, ...keepMenu, activeCustomId: '' };
+          draftName = '';
+          applyAppearance();
+          saveAppearance();
+          renderSettingsCustomThemes();
+          renderUi();
+          xToast(lg === 'vi' ? 'Đã đặt lại giao diện sơ đồ' : 'Canvas appearance reset');
+        }
+        return;
+      }
+      if (t.closest('[data-menu-clear-img]')) {
+        uiCfg.menuBgImage = '';
+        uiCfg.menuBgMode = 'default';
+        applyMenuBg();
+        saveAppearance();
+        renderUi();
+        xToast(lg === 'vi' ? 'Đã gỡ ảnh nền' : 'Image removed');
+        return;
+      }
+      const mp = t.closest('[data-menu-preset]');
+      if (mp) {
+        const pr = MENU_BG_PRESETS[+mp.dataset.menuPreset];
+        uiCfg.menuBgMode = 'gradient';
+        uiCfg.menuBgColor1 = pr.c1;
+        uiCfg.menuBgColor2 = pr.c2;
+        uiCfg.menuBgDim = pr.dim;
+        applyMenuBg();
+        saveAppearance();
+        renderUi();
         return;
       }
       const p = t.closest('[data-ui-preset]');
       if (p) {
-        uiCfg = { ...DEFAULT_UI, ...UI_PRESETS[+p.dataset.uiPreset].cfg };
+        const keepMenu = {
+          menuBgMode: uiCfg.menuBgMode,
+          menuBgImage: uiCfg.menuBgImage,
+          menuBgColor1: uiCfg.menuBgColor1,
+          menuBgColor2: uiCfg.menuBgColor2,
+          menuBgBlur: uiCfg.menuBgBlur,
+          menuBgDim: uiCfg.menuBgDim,
+          activeCustomId: uiCfg.activeCustomId,
+        };
+        uiCfg = { ...DEFAULT_UI, ...keepMenu, ...UI_PRESETS[+p.dataset.uiPreset].cfg };
         applyAppearance();
         saveAppearance();
         renderUi();
@@ -1382,14 +1883,18 @@
     const btnImp = mkBtn('cmx-btn-imp', '★ ' + (LANG() === 'vi' ? 'Đánh dấu' : 'Mark'), 'Đánh dấu mức độ quan trọng (Alt+1..4)', (b) => toggleImpPopover(b));
     const btnFc = mkBtn('cmx-btn-fc', '🗂 Flashcard', 'Tạo & học Flashcard (Click / Space để lật)', () => C.openFlashcards());
     const btnQz = mkBtn('cmx-btn-quiz', '❓ ' + (LANG() === 'vi' ? 'Câu hỏi' : 'Quiz'), 'Bộ câu hỏi (Tự tạo / AI không cần API key)', () => C.openQuizHub());
-    const btnUi = mkBtn('cmx-btn-ui', '🎨 ' + (LANG() === 'vi' ? 'Giao diện' : 'Theme'), 'Tự chỉnh màu sắc, nền ngoài, hiệu ứng', () => openAppearanceModal());
 
-    const group = [sep, btnImp, btnFc, btnQz, btnUi];
+    const group = [sep, btnImp, btnFc, btnQz];
     if (anchor && anchor.parentNode === bar) {
       group.forEach((el) => bar.insertBefore(el, anchor));
     } else {
       group.forEach((el) => bar.appendChild(el));
     }
+  }
+
+  function removeHomeWallpaperButton() {
+    const oldBtn = document.getElementById('cmx-home-bg-btn');
+    if (oldBtn) oldBtn.remove();
   }
 
   function hookClockMind() {
@@ -1423,6 +1928,8 @@
     if (home) {
       const obsHome = new MutationObserver(() => {
         if (home.style.display === 'block') {
+          applyMenuBg();
+          removeHomeWallpaperButton();
           renderHomeProjects();
           updateImpFilterBar({});
         } else {
@@ -1437,26 +1944,59 @@
       obsHL.observe(hL, { childList: true });
     }
 
+    // Observe #set modal to inject Custom Themes panel & show all festival themes cleanly
+    const setEl = document.getElementById('set');
+    if (setEl) {
+      const obsSet = new MutationObserver(() => {
+        if (setEl.style.display && setEl.style.display !== 'none') {
+          injectSettingsControls();
+          updateFestivalVisibility();
+          syncThemeActiveHighlight();
+        }
+      });
+      obsSet.observe(setEl, { attributes: true, attributeFilter: ['style'] });
+      setEl.addEventListener('click', (e) => {
+        const builtInCard = e.target.closest('.cmThCard[data-s]');
+        if (builtInCard) {
+          // Wait one tick so ClockMind's own click handler sets CFG.ui & .on class first
+          setTimeout(() => {
+            applyBuiltInThemeReset();
+            updateFestivalVisibility();
+          }, 0);
+        }
+      });
+    }
+
     // Re-sync FX canvas on window resize
     window.addEventListener('resize', resizeFx);
   }
 
   function boot() {
     C.initStudyModules();
+    loadCustomThemes();
     loadAppearance();
     loadProjects();
     loadImpLevels();
     mountToolbarButtons();
     ensureHomeProjectUI();
+    removeHomeWallpaperButton();
+    injectSettingsControls();
+    updateFestivalVisibility();
+    applyMenuBg();
     hookClockMind();
     renderHomeProjects();
     decorateSvgImportance();
 
     // Small delayed retry in case ClockMind's IndexedDB finished loading slightly after DOMContentLoaded
     setTimeout(() => {
+      loadCustomThemes();
       loadAppearance();
       loadProjects();
       loadImpLevels();
+      removeHomeWallpaperButton();
+      injectSettingsControls();
+      updateFestivalVisibility();
+      applyMenuBg();
       renderHomeProjects();
       decorateSvgImportance();
     }, 350);

@@ -260,24 +260,30 @@
 
   function createDeckFromNodes(title, nodes) {
     const cards = [];
+    const seen = new Set();
     nodes.forEach((n) => {
       if (n.depth === 0 && nodes.length > 1) return;
-      if (n.note) {
-        cards.push({ id: makeId('c'), front: n.text, back: n.note, status: '' });
+      const frontText = String(n.text || '').trim();
+      if (!frontText) return;
+      const key = frontText.toLowerCase();
+      if (seen.has(key)) return;
+      if (n.note && String(n.note).trim()) {
+        seen.add(key);
+        cards.push({ id: makeId('c'), front: frontText, back: String(n.note).trim(), status: '' });
       } else if (n.children && n.children.length) {
+        seen.add(key);
         cards.push({
           id: makeId('c'),
-          front: n.text + (LANG() === 'vi' ? ' gồm những ý chính nào?' : ' — key subtopics?'),
-          back: n.children.join('\n• ').replace(/^/, '• '),
+          front: frontText,
+          back: n.children.map((c) => '• ' + String(c).trim()).join('\n'),
           status: '',
         });
       } else if (n.parent) {
-        cards.push({
-          id: makeId('c'),
-          front: (LANG() === 'vi' ? `Thuộc nhánh "${n.parent}": ` : `Under "${n.parent}": `) + n.text,
-          back: (n.label ? `[${n.label}] ` : '') + (n.text + (n.path ? `\n(${n.path})` : '')),
-          status: '',
-        });
+        const backVal = n.label ? `${n.label}: ${n.parent}` : String(n.parent).trim();
+        if (backVal) {
+          seen.add(key);
+          cards.push({ id: makeId('c'), front: frontText, back: backVal, status: '' });
+        }
       }
     });
     if (!cards.length) {
@@ -830,207 +836,311 @@
   function generateLocalQuiz(mapData, counts) {
     const lg = LANG();
     const nodes = mapData.nodes || [];
-    const usable = nodes.filter((n) => n.text && n.text.length >= 1);
-    const withNotes = shuffleArr(usable.filter((n) => n.note && n.note.length >= 4));
+    const usable = nodes.filter((n) => n.text && n.text.trim().length >= 1);
+    const nonRoot = usable.filter((n) => n.depth > 0);
+    const basePool = nonRoot.length ? nonRoot : usable;
+    const withNotes = shuffleArr(usable.filter((n) => n.note && n.note.trim().length >= 6));
     const withChildren = shuffleArr(usable.filter((n) => n.children && n.children.length >= 1));
-    const withParents = shuffleArr(usable.filter((n) => n.parent));
-    const allTexts = [...new Set(usable.map((n) => n.text))];
+    const withMultiChildren = shuffleArr(usable.filter((n) => n.children && n.children.length >= 3));
+    const withParents = shuffleArr(basePool.filter((n) => n.parent));
+    const allTexts = [...new Set(usable.map((n) => n.text.trim()))];
+    const allNotes = [...new Set(withNotes.map((n) => n.note.trim()))];
+
     const usedMcq = new Set();
     const usedTf = new Set();
     const usedShort = new Set();
     const usedEssay = new Set();
     const questions = [];
 
-    const pickDistractors = (correct, count, preferSibsOf) => {
-      const pool = [];
-      if (preferSibsOf) {
-        usable.filter((n) => n.parent === preferSibsOf && n.text !== correct).forEach((n) => pool.push(n.text));
-      }
-      shuffleArr(allTexts).forEach((t) => {
-        if (t !== correct && !pool.includes(t)) pool.push(t);
-      });
+    const trimStr = (s, max) => {
+      const t = String(s || '').replace(/\s+/g, ' ').trim();
+      return t.length > max ? t.slice(0, max - 1).trim() + '…' : t;
+    };
+
+    const pickDistractors = (correct, count, excludeSet) => {
+      const ex = new Set([String(correct || '').toLowerCase()]);
+      if (excludeSet) excludeSet.forEach((x) => ex.add(String(x || '').toLowerCase()));
+      const pool = shuffleArr(allTexts).filter((t) => !ex.has(t.toLowerCase()));
       const fallbackPool = lg === 'vi'
-        ? ['Không thuộc sơ đồ này', 'Ý kiến chưa được đề cập', 'Mục tiêu phụ không liên quan', 'Khái niệm khác ngoài chủ đề']
+        ? ['Phương án không được đề cập', 'Nội dung khác ngoài phạm vi bài', 'Yếu tố không liên quan', 'Tất cả đều sai']
         : lg === 'zh'
-        ? ['不属于该导图', '未提及的观点', '无关的次要目标', '其他无关概念']
-        : ['Not part of this map', 'Unrelated concept', 'Not mentioned in notes', 'Alternative topic'];
-      fallbackPool.forEach((f) => { if (f !== correct && !pool.includes(f)) pool.push(f); });
+        ? ['未提及的内容', '超出本课范围的观点', '无关因素', '以上均不正确']
+        : ['Not covered in this topic', 'Unrelated factor', 'Outside the lesson scope', 'None of the above'];
+      fallbackPool.forEach((f) => { if (!ex.has(f.toLowerCase()) && !pool.includes(f)) pool.push(f); });
       return pool.slice(0, count);
     };
 
-    // 1. Multiple Choice (MCQ)
-    const mcqPool = [...withNotes, ...withChildren, ...withParents, ...shuffleArr(usable)];
+    const pickNoteDistractors = (correctNote, count) => {
+      const c = String(correctNote || '').trim().toLowerCase();
+      const pool = shuffleArr(allNotes)
+        .filter((nt) => nt.toLowerCase() !== c)
+        .map((nt) => trimStr(nt, 120));
+      const fallback = lg === 'vi'
+        ? ['Không liên quan đến nội dung đang xét', 'Là đặc điểm chỉ xuất hiện ở trường hợp ngoại lệ', 'Trái ngược với bản chất của vấn đề']
+        : ['Unrelated to the concept', 'Applies only to exceptions', 'Opposite of the actual definition'];
+      fallback.forEach((f) => { if (pool.length < count) pool.push(f); });
+      return pool.slice(0, count);
+    };
+
+    const makeCloze = (sentence, target) => {
+      if (!sentence || !target || target.length < 2) return null;
+      const esc = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(esc, 'i');
+      if (rx.test(sentence)) return sentence.replace(rx, '________');
+      return null;
+    };
+
+    // 1. Multiple Choice (MCQ) — varied authentic exam patterns
+    const mcqCandidates = shuffleArr([
+      ...withNotes.map((n) => ({ kind: 'def-to-term', n })),
+      ...withNotes.map((n) => ({ kind: 'term-to-def', n })),
+      ...withMultiChildren.map((n) => ({ kind: 'except', n })),
+      ...withChildren.map((n) => ({ kind: 'include', n })),
+      ...withParents.map((n) => ({ kind: 'group', n })),
+    ]);
+
     for (let i = 0; i < counts.mcq; i++) {
       let q = null;
-      for (const n of mcqPool) {
-        const key = n.id + ':' + (n.note ? 'n' : n.children.length ? 'c' : 'p');
+      for (const item of mcqCandidates) {
+        const key = item.kind + ':' + item.n.id;
         if (usedMcq.has(key)) continue;
-        usedMcq.add(key);
-        if (n.note && n.note.length >= 4) {
-          const shortNote = n.note.length > 140 ? n.note.slice(0, 140) + '…' : n.note;
-          const opts = shuffleArr([n.text, ...pickDistractors(n.text, 3, n.parent)]);
+        const n = item.n;
+
+        if (item.kind === 'term-to-def' && withNotes.length >= 2) {
+          usedMcq.add(key);
+          const correct = trimStr(n.note, 120);
+          const opts = shuffleArr([correct, ...pickNoteDistractors(n.note, 3)]);
           q = {
             id: makeId('q'),
             type: 'mcq',
             question: lg === 'vi'
-              ? `Nội dung/ghi chú nào sau đây ứng với ý: "${shortNote}"?`
+              ? `Nhận định nào sau đây mô tả đúng nhất về "${n.text}"?`
               : lg === 'zh'
-              ? `以下哪个节点对应这条笔记：“${shortNote}”？`
-              : `Which concept matches this note: "${shortNote}"?`,
+              ? `以下哪一项最准确地描述了“${n.text}”？`
+              : `Which statement best describes "${n.text}"?`,
             options: opts,
-            answer: opts.indexOf(n.text),
-            explanation: lg === 'vi' ? `Trong sơ đồ (${n.path}), ghi chú này thuộc mục "${n.text}".` : `From map path: ${n.path}`,
+            answer: opts.indexOf(correct),
+            explanation: lg === 'vi' ? `Đáp án đúng là nội dung của "${n.text}": ${n.note}` : n.note,
           };
           break;
-        } else if (n.children && n.children.length >= 1) {
-          const correct = n.children[0];
-          const distractors = pickDistractors(correct, 3, null).filter((d) => !n.children.includes(d));
-          const finalDist = distractors.length >= 3 ? distractors.slice(0, 3) : pickDistractors(correct, 3, null);
-          const opts = shuffleArr([correct, ...finalDist]);
+        }
+        if (item.kind === 'def-to-term') {
+          usedMcq.add(key);
+          const desc = trimStr(n.note, 150);
+          const opts = shuffleArr([n.text, ...pickDistractors(n.text, 3, new Set([n.parent]))]);
           q = {
             id: makeId('q'),
             type: 'mcq',
             question: lg === 'vi'
-              ? `Ý nào sau đây là nhánh con trực tiếp của "${n.text}"?`
+              ? `Đoạn thông tin sau đang đề cập đến khái niệm/yếu tố nào?\n"${desc}"`
               : lg === 'zh'
-              ? `以下哪一项是“${n.text}”的直接子分支？`
-              : `Which of the following is a direct subtopic of "${n.text}"?`,
+              ? `以下内容描述的是哪一个概念/要素？\n“${desc}”`
+              : `Which concept or element is described below?\n"${desc}"`,
+            options: opts,
+            answer: opts.indexOf(n.text),
+            explanation: lg === 'vi' ? `Thông tin này ứng với "${n.text}".` : `This describes "${n.text}".`,
+          };
+          break;
+        }
+        if (item.kind === 'except') {
+          const outsiders = pickDistractors('', 1, new Set([n.text, ...n.children]));
+          if (outsiders.length) {
+            usedMcq.add(key);
+            const pickedChildren = shuffleArr(n.children).slice(0, 3);
+            const wrong = outsiders[0];
+            const opts = shuffleArr([...pickedChildren, wrong]);
+            q = {
+              id: makeId('q'),
+              type: 'mcq',
+              question: lg === 'vi'
+                ? `Nội dung nào sau đây KHÔNG thuộc về "${n.text}"?`
+                : lg === 'zh'
+                ? `以下哪一项不属于“${n.text}”？`
+                : `Which of the following does NOT belong to "${n.text}"?`,
+              options: opts,
+              answer: opts.indexOf(wrong),
+              explanation: lg === 'vi'
+                ? `"${wrong}" không nằm trong các nội dung của "${n.text}" (${n.children.join(', ')}).`
+                : `"${wrong}" is not part of "${n.text}" (${n.children.join(', ')}).`,
+            };
+            break;
+          }
+        }
+        if (item.kind === 'include') {
+          usedMcq.add(key);
+          const correct = shuffleArr(n.children)[0];
+          const opts = shuffleArr([correct, ...pickDistractors(correct, 3, new Set([n.text, ...n.children]))]);
+          q = {
+            id: makeId('q'),
+            type: 'mcq',
+            question: lg === 'vi'
+              ? `Khi tìm hiểu về "${n.text}", yếu tố nào sau đây là phù hợp?`
+              : lg === 'zh'
+              ? `关于“${n.text}”，以下哪一项是正确的要点？`
+              : `When studying "${n.text}", which of the following is a key element?`,
             options: opts,
             answer: opts.indexOf(correct),
             explanation: lg === 'vi'
-              ? `Các nhánh con của "${n.text}" gồm: ${n.children.join(', ')}.`
-              : `Subtopics of "${n.text}": ${n.children.join(', ')}.`,
+              ? `Các nội dung chính của "${n.text}" gồm: ${n.children.join(', ')}.`
+              : `Key points of "${n.text}": ${n.children.join(', ')}.`,
           };
           break;
-        } else if (n.parent) {
-          const opts = shuffleArr([n.parent, ...pickDistractors(n.parent, 3, null)]);
+        }
+        if (item.kind === 'group') {
+          usedMcq.add(key);
+          const opts = shuffleArr([n.parent, ...pickDistractors(n.parent, 3, new Set([n.text]))]);
           q = {
             id: makeId('q'),
             type: 'mcq',
             question: lg === 'vi'
-              ? `Ý "${n.text}" nằm trực tiếp dưới nhánh chính nào trong sơ đồ?`
+              ? `"${n.text}" là nội dung gắn liền với chủ đề nào sau đây?`
               : lg === 'zh'
-              ? `“${n.text}”直接隶属于导图中的哪个主题？`
-              : `"${n.text}" directly belongs under which parent topic?`,
+              ? `“${n.text}”主要归属于以下哪个主题？`
+              : `"${n.text}" is most closely associated with which topic?`,
             options: opts,
             answer: opts.indexOf(n.parent),
-            explanation: lg === 'vi' ? `Đường dẫn đầy đủ: ${n.path}` : `Full path: ${n.path}`,
+            explanation: lg === 'vi'
+              ? `"${n.text}" nằm trong phần "${n.parent}".`
+              : `"${n.text}" belongs to "${n.parent}".`,
           };
           break;
         }
       }
-      if (!q && usable.length) {
-        const n = usable[i % usable.length];
-        const opts = shuffleArr([n.text, ...pickDistractors(n.text, 3, n.parent)]);
+      if (!q && basePool.length) {
+        const n = basePool[i % basePool.length];
+        const correct = n.note ? trimStr(n.note, 110) : n.text;
+        const opts = n.note
+          ? shuffleArr([correct, ...pickNoteDistractors(n.note, 3)])
+          : shuffleArr([correct, ...pickDistractors(correct, 3)]);
         q = {
           id: makeId('q'),
           type: 'mcq',
-          question: lg === 'vi'
-            ? `Khái niệm nào sau đây thuộc chủ đề "${mapData.title}"?`
-            : `Which concept belongs to "${mapData.title}"?`,
+          question: n.note
+            ? (lg === 'vi' ? `Phát biểu đúng về "${n.text}" là gì?` : `Which statement is true about "${n.text}"?`)
+            : (lg === 'vi' ? `Trong nội dung "${mapData.title}", yếu tố nào sau đây được đề cập?` : `Which element is part of "${mapData.title}"?`),
           options: opts,
-          answer: opts.indexOf(n.text),
-          explanation: `${n.path}`,
+          answer: opts.indexOf(correct),
+          explanation: n.note || n.parent || mapData.title,
         };
       }
       if (q) questions.push(q);
     }
 
-    // 2. True / False (TF)
-    const tfPool = shuffleArr([...withParents, ...withNotes]);
+    // 2. True / False (TF) — natural exam statement verification
+    const tfPool = shuffleArr([...withNotes, ...withParents]);
     for (let i = 0; i < counts.tf; i++) {
       const makeTrue = i % 2 === 0;
       let q = null;
       const cand = tfPool.find((n) => !usedTf.has(n.id)) || tfPool[i % tfPool.length];
       if (cand) {
         usedTf.add(cand.id);
-        if (cand.parent) {
+        if (cand.note && withNotes.length >= 2 && !makeTrue) {
+          const fakeNote = pickNoteDistractors(cand.note, 1)[0];
+          q = {
+            id: makeId('q'),
+            type: 'tf',
+            question: lg === 'vi'
+              ? `Nhận định: "${cand.text}" có đặc điểm / ý nghĩa là: "${fakeNote}".`
+              : `Statement: "${cand.text}" is described as: "${fakeNote}".`,
+            answer: false,
+            explanation: lg === 'vi'
+              ? `Sai. Nội dung đúng của "${cand.text}" là: ${cand.note}`
+              : `False. Accurate description: ${cand.note}`,
+          };
+        } else if (cand.note && makeTrue) {
+          const sn = trimStr(cand.note, 130);
+          q = {
+            id: makeId('q'),
+            type: 'tf',
+            question: lg === 'vi'
+              ? `Nhận định: "${cand.text}" có nội dung là "${sn}".`
+              : `Statement: "${cand.text}" means "${sn}".`,
+            answer: true,
+            explanation: cand.note,
+          };
+        } else if (cand.parent) {
           if (makeTrue) {
             q = {
               id: makeId('q'),
               type: 'tf',
               question: lg === 'vi'
-                ? `Trong sơ đồ "${mapData.title}", "${cand.text}" là nhánh con của "${cand.parent}".`
-                : lg === 'zh'
-                ? `在导图“${mapData.title}”中，“${cand.text}”是“${cand.parent}”的子分支。`
-                : `In "${mapData.title}", "${cand.text}" is a subtopic of "${cand.parent}".`,
+                ? `Khi nghiên cứu về "${cand.parent}", ta cần xem xét yếu tố "${cand.text}".`
+                : `When studying "${cand.parent}", "${cand.text}" is one of the relevant points.`,
               answer: true,
-              explanation: `${cand.path}`,
+              explanation: lg === 'vi' ? `Đúng. "${cand.text}" thuộc nội dung "${cand.parent}".` : `True.`,
             };
           } else {
-            const wrongParent = pickDistractors(cand.parent, 1, null)[0];
+            const wrongP = pickDistractors(cand.parent, 1, new Set([cand.text, ...(cand.children || [])]))[0];
             q = {
               id: makeId('q'),
               type: 'tf',
               question: lg === 'vi'
-                ? `Trong sơ đồ "${mapData.title}", "${cand.text}" là nhánh con trực tiếp của "${wrongParent}".`
-                : lg === 'zh'
-                ? `在导图“${mapData.title}”中，“${cand.text}”直接属于“${wrongParent}”。`
-                : `In "${mapData.title}", "${cand.text}" is a direct subtopic of "${wrongParent}".`,
+                ? `"${cand.text}" là nội dung thuộc về "${wrongP}", không phải "${cand.parent}".`
+                : `"${cand.text}" belongs to "${wrongP}" rather than "${cand.parent}".`,
               answer: false,
               explanation: lg === 'vi'
-                ? `Sai. Thực tế "${cand.text}" thuộc nhánh "${cand.parent}".`
-                : `False. "${cand.text}" actually belongs under "${cand.parent}".`,
+                ? `Sai. "${cand.text}" thực chất gắn với "${cand.parent}".`
+                : `False. "${cand.text}" actually relates to "${cand.parent}".`,
             };
           }
-        } else if (cand.note) {
-          const sn = cand.note.length > 120 ? cand.note.slice(0, 120) + '…' : cand.note;
-          q = {
-            id: makeId('q'),
-            type: 'tf',
-            question: lg === 'vi'
-              ? `Ghi chú về "${cand.text}" là: "${sn}".`
-              : `Note for "${cand.text}": "${sn}".`,
-            answer: true,
-            explanation: cand.note,
-          };
         }
       }
-      if (!q && usable.length) {
-        const n = usable[i % usable.length];
+      if (!q && basePool.length) {
+        const n = basePool[i % basePool.length];
         q = {
           id: makeId('q'),
           type: 'tf',
           question: lg === 'vi'
-            ? `"${n.text}" là một nội dung được đề cập trong sơ đồ "${mapData.title}".`
-            : `"${n.text}" is included in the "${mapData.title}" mind map.`,
+            ? `Khái niệm "${n.text}" nằm trong trọng tâm của bài "${mapData.title}".`
+            : `"${n.text}" is part of the core content of "${mapData.title}".`,
           answer: true,
-          explanation: n.path,
+          explanation: n.note || n.parent || mapData.title,
         };
       }
       if (q) questions.push(q);
     }
 
-    // 3. Short Answer
-    const shPool = [...withNotes, ...withChildren, ...withParents];
+    // 3. Short Answer — cloze, term identification, recall
+    const shPool = shuffleArr([...withNotes, ...withChildren, ...withParents]);
     for (let i = 0; i < counts.short; i++) {
       let q = null;
       const cand = shPool.find((n) => !usedShort.has(n.id)) || shPool[i % shPool.length];
       if (cand) {
         usedShort.add(cand.id);
         if (cand.note) {
-          const sn = cand.note.length > 150 ? cand.note.slice(0, 150) + '…' : cand.note;
-          q = {
-            id: makeId('q'),
-            type: 'short',
-            question: lg === 'vi'
-              ? `Tên khái niệm/nhánh tương ứng với ghi chú sau là gì?\n"${sn}"`
-              : lg === 'zh'
-              ? `以下笔记对应的节点名称是什么？\n“${sn}”`
-              : `Which topic corresponds to this note?\n"${sn}"`,
-            answer: cand.text,
-            explanation: cand.path,
-          };
+          const cloze = makeCloze(trimStr(cand.note, 160), cand.text);
+          if (cloze) {
+            q = {
+              id: makeId('q'),
+              type: 'short',
+              question: lg === 'vi'
+                ? `Điền thuật ngữ thích hợp vào chỗ trống:\n"${cloze}"`
+                : `Fill in the blank:\n"${cloze}"`,
+              answer: cand.text,
+              explanation: cand.note,
+            };
+          } else {
+            const sn = trimStr(cand.note, 150);
+            q = {
+              id: makeId('q'),
+              type: 'short',
+              question: lg === 'vi'
+                ? `Nội dung dưới đây đang nói về khái niệm nào?\n"${sn}"`
+                : `Which concept does the following describe?\n"${sn}"`,
+              answer: cand.text,
+              explanation: cand.note,
+            };
+          }
         } else if (cand.children && cand.children.length) {
           q = {
             id: makeId('q'),
             type: 'short',
             question: lg === 'vi'
-              ? `Hãy nêu ít nhất một nhánh con của "${cand.text}".`
-              : `Name at least one subtopic of "${cand.text}".`,
+              ? `Hãy nêu một đặc điểm / thành phần chính của "${cand.text}".`
+              : `Name one key component or aspect of "${cand.text}".`,
             answer: cand.children.join(' | '),
             explanation: lg === 'vi'
-              ? `Các đáp án hợp lệ: ${cand.children.join(', ')}`
+              ? `Các đáp án đúng: ${cand.children.join(', ')}`
               : `Accepted answers: ${cand.children.join(', ')}`,
           };
         } else if (cand.parent) {
@@ -1038,49 +1148,71 @@
             id: makeId('q'),
             type: 'short',
             question: lg === 'vi'
-              ? `"${cand.text}" thuộc nhóm/nhánh cha nào trong sơ đồ?`
-              : `What is the parent topic of "${cand.text}"?`,
+              ? `"${cand.text}" thuộc phạm vi của nhóm kiến thức / chủ đề nào?`
+              : `Under which main theme is "${cand.text}" studied?`,
             answer: cand.parent,
-            explanation: cand.path,
+            explanation: cand.parent,
           };
         }
       }
-      if (!q && usable.length) {
-        const n = usable[i % usable.length];
+      if (!q && basePool.length) {
         q = {
           id: makeId('q'),
           type: 'short',
-          question: lg === 'vi' ? `Nêu chủ đề chính của sơ đồ này.` : `What is the main topic of this mind map?`,
-          answer: mapData.title || n.text,
+          question: lg === 'vi' ? 'Nêu tên chủ đề chính của bài học này.' : 'What is the main topic of this lesson?',
+          answer: mapData.title,
           explanation: mapData.title,
         };
       }
       if (q) questions.push(q);
     }
 
-    // 4. Essay
-    const esPool = [...withChildren, ...withNotes, ...usable];
+    // 4. Essay — authentic analysis & comparison prompts
+    const esPool = shuffleArr([...withChildren, ...withNotes, ...basePool]);
     for (let i = 0; i < counts.essay; i++) {
       const cand = esPool.find((n) => !usedEssay.has(n.id)) || esPool[i % esPool.length];
       if (!cand) break;
       usedEssay.add(cand.id);
-      const pts = [];
-      if (cand.note) pts.push(cand.note);
-      if (cand.children && cand.children.length) {
-        pts.push((lg === 'vi' ? 'Các ý chính: ' : 'Key points: ') + cand.children.join(', '));
+
+      // Try sibling comparison prompt for variety
+      const sib = cand.parent
+        ? usable.find((x) => x.id !== cand.id && x.parent === cand.parent && !usedEssay.has(x.id))
+        : null;
+
+      if (sib && i % 2 === 1) {
+        usedEssay.add(sib.id);
+        const pts = [];
+        pts.push(`${cand.text}: ${cand.note || (cand.children.length ? cand.children.join(', ') : cand.parent)}`);
+        pts.push(`${sib.text}: ${sib.note || (sib.children.length ? sib.children.join(', ') : sib.parent)}`);
+        questions.push({
+          id: makeId('q'),
+          type: 'essay',
+          question: lg === 'vi'
+            ? `Phân biệt và làm rõ mối liên hệ giữa "${cand.text}" và "${sib.text}" trong chủ đề "${cand.parent}".`
+            : `Compare and explain the relationship between "${cand.text}" and "${sib.text}" in "${cand.parent}".`,
+          answer: pts.map((p) => '• ' + p).join('\n'),
+          explanation: lg === 'vi' ? 'Gợi ý chấm: nêu đủ ý chính của cả hai nội dung và rút ra điểm giống/khác nhau.' : 'Cover both concepts and highlight distinctions.',
+        });
+      } else {
+        const pts = [];
+        if (cand.note) pts.push(cand.note);
+        if (cand.children && cand.children.length) {
+          pts.push((lg === 'vi' ? 'Các ý trọng tâm: ' : 'Core points: ') + cand.children.join(', '));
+        }
+        if (!pts.length && cand.parent) pts.push(cand.parent);
+        if (!pts.length) pts.push(cand.text);
+        questions.push({
+          id: makeId('q'),
+          type: 'essay',
+          question: lg === 'vi'
+            ? `Trình bày hiểu biết của em về "${cand.text}"${cand.parent ? ` (trong phần "${cand.parent}")` : ''} và nêu các ý chính liên quan.`
+            : lg === 'zh'
+            ? `结合所学内容，论述“${cand.text}”的核心要点及其意义。`
+            : `Discuss "${cand.text}"${cand.parent ? ` within "${cand.parent}"` : ''} and explain its key points.`,
+          answer: pts.map((p) => '• ' + p).join('\n'),
+          explanation: lg === 'vi' ? 'Gợi ý chấm: đối chiếu đủ các ý chính đã nêu trong đáp án mẫu.' : 'Compare your answer against the key rubric points.',
+        });
       }
-      if (!pts.length) pts.push(cand.path || cand.text);
-      questions.push({
-        id: makeId('q'),
-        type: 'essay',
-        question: lg === 'vi'
-          ? `Trình bày và phân tích về "${cand.text}"${cand.parent ? ` trong chủ đề "${cand.parent}"` : ''} dựa trên sơ đồ "${mapData.title}".`
-          : lg === 'zh'
-          ? `结合导图“${mapData.title}”，阐述并分析“${cand.text}”。`
-          : `Explain and analyze "${cand.text}"${cand.parent ? ` under "${cand.parent}"` : ''} based on "${mapData.title}".`,
-        answer: pts.join('\n• ').replace(/^/, '• '),
-        explanation: lg === 'vi' ? `Gợi ý chấm: đối chiếu các ý chính từ nhánh ${cand.path}.` : `Rubric path: ${cand.path}`,
-      });
     }
 
     return questions;

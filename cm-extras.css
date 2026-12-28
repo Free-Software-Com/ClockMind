@@ -977,3 +977,127 @@ body.cmx-hc {
 .cmx-im-swatch:hover {
   transform: scale(1.16);
 }
+
+/* ================= MENU WALLPAPER & FESTIVAL TAGS ================= */
+#home.cmx-has-menu-bg {
+  background-image: none !important;
+  background-color: transparent !important;
+  isolation: isolate;
+}
+#home.cmx-has-menu-bg > .w {
+  position: relative;
+  z-index: 1;
+}
+.cmx-menu-prev {
+  position: relative;
+  height: 118px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cmx-menu-prev-bg,
+.cmx-menu-prev-scrim {
+  position: absolute;
+  inset: 0;
+}
+.cmx-menu-prev-ui {
+  position: relative;
+  z-index: 2;
+  width: 78%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #fff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+.cmx-menu-prev-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.cmx-menu-prev-cards span {
+  height: 36px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  backdrop-filter: blur(8px);
+}
+/* ================= NAMED CUSTOM THEMES LIBRARY ================= */
+.cmx-ctheme-bar {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cmx-ctheme-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cmx-ctheme-save .cmx-inp {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+.cmx-ctheme-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cmx-ctheme-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px 5px 6px;
+  border-radius: 11px;
+  border: 1.5px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s, transform 0.12s;
+}
+.cmx-ctheme-item:hover {
+  border-color: var(--acc);
+  transform: translateY(-1px);
+}
+.cmx-ctheme-item.on {
+  border-color: var(--acc);
+  background: color-mix(in srgb, var(--acc) 12%, var(--panel));
+}
+.cmx-ctheme-sw {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1px solid rgba(128, 128, 128, 0.22);
+  flex: none;
+}
+.cmx-ctheme-title {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmx-ctheme-del {
+  border: 0;
+  background: transparent;
+  color: var(--mute);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 6px;
+  line-height: 1;
+}
+.cmx-ctheme-del:hover {
+  background: color-mix(in srgb, var(--cmx-danger) 14%, transparent);
+  color: var(--cmx-danger);
+}
+
+
