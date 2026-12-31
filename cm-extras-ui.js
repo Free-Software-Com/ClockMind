@@ -1870,20 +1870,24 @@
     const sep = document.createElement('span');
     sep.className = 'sep';
 
-    const mkBtn = (id, text, title, onClick) => {
+    const icHtml = (name, fallback) => (typeof window.__CM_IC === 'function' ? window.__CM_IC(name) : fallback);
+    const mkBtn = (id, iconHtml, label, title, onClick) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.id = id;
       b.className = 'cmx-tbtn';
       b.title = title;
-      b.textContent = text;
+      const lbl = document.createElement('span');
+      lbl.textContent = label;
+      b.innerHTML = iconHtml;
+      b.appendChild(lbl);
       b.addEventListener('click', (e) => { e.stopPropagation(); onClick(b); });
       return b;
     };
 
-    const btnImp = mkBtn('cmx-btn-imp', '★ ' + (LANG() === 'vi' ? 'Đánh dấu' : 'Mark'), 'Đánh dấu mức độ quan trọng (Alt+1..4)', (b) => toggleImpPopover(b));
-    const btnFc = mkBtn('cmx-btn-fc', '🗂 Flashcard', 'Tạo & học Flashcard (Click / Space để lật)', () => C.openFlashcards());
-    const btnQz = mkBtn('cmx-btn-quiz', '❓ ' + (LANG() === 'vi' ? 'Câu hỏi' : 'Quiz'), 'Bộ câu hỏi (Tự tạo / AI không cần API key)', () => C.openQuizHub());
+    const btnImp = mkBtn('cmx-btn-imp', icHtml('star', '★ '), LANG() === 'vi' ? 'Đánh dấu' : LANG() === 'zh' ? '标记' : 'Mark', 'Đánh dấu mức độ quan trọng (Alt+1..4)', (b) => toggleImpPopover(b));
+    const btnFc = mkBtn('cmx-btn-fc', icHtml('layers', '🗂 '), 'Flashcard', 'Tạo & học Flashcard (Click / Space để lật)', () => C.openFlashcards());
+    const btnQz = mkBtn('cmx-btn-quiz', icHtml('help-circle', '❓ '), LANG() === 'vi' ? 'Câu hỏi' : LANG() === 'zh' ? '题库' : 'Quiz', 'Bộ câu hỏi (Tự tạo / AI không cần API key)', () => C.openQuizHub());
 
     const group = [sep, btnImp, btnFc, btnQz];
     if (anchor && anchor.parentNode === bar) {
