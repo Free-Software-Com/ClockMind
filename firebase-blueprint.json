@@ -1,0 +1,267 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private profile metadata for an authenticated ClockMind user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the account modal.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email (PII isolated to owner).",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar URL from Google Auth.",
+          "maxLength": 500
+        },
+        "lastSyncAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last sync."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable account profile creation server timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "email", "lastSyncAt", "createdAt", "updatedAt"]
+    },
+    "MindMapDoc": {
+      "title": "MindMapDoc",
+      "description": "Metadata for a synced ClockMind mind map document.",
+      "type": "object",
+      "properties": {
+        "mapId": {
+          "type": "string",
+          "description": "Stable mind map identifier matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Mind map title.",
+          "maxLength": 200
+        },
+        "layout": {
+          "type": "string",
+          "description": "Layout mode of the active sheet.",
+          "enum": ["both", "right", "left", "down", "up", "fish", "time", "matrix"]
+        },
+        "edge": {
+          "type": "string",
+          "description": "Connector style of the active sheet.",
+          "enum": ["curve", "elbow", "line"]
+        },
+        "nodeCount": {
+          "type": "integer",
+          "description": "Total node count in active sheet (0 to 5000)."
+        },
+        "sheetCount": {
+          "type": "integer",
+          "description": "Number of sheets stored in the sheets subcollection (1 to 50)."
+        },
+        "activeSheetIndex": {
+          "type": "integer",
+          "description": "Zero-based index of the active sheet."
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "Client millisecond epoch timestamp used for device merge."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["mapId", "ownerId", "name", "layout", "edge", "nodeCount", "sheetCount", "activeSheetIndex", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "MindMapSheet": {
+      "title": "MindMapSheet",
+      "description": "Individual sheet belonging to a synced mind map, stored using native Firestore maps and flattened node lists (no JSON strings).",
+      "type": "object",
+      "properties": {
+        "mapId": {
+          "type": "string",
+          "description": "Parent mind map ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sheetIndex": {
+          "type": "integer",
+          "description": "Zero-based sheet position (0 to 49)."
+        },
+        "sheetName": {
+          "type": "string",
+          "description": "Display name of the sheet.",
+          "maxLength": 120
+        },
+        "layout": {
+          "type": "string",
+          "description": "Sheet layout mode.",
+          "enum": ["both", "right", "left", "down", "up", "fish", "time", "matrix"]
+        },
+        "edge": {
+          "type": "string",
+          "description": "Sheet connector style.",
+          "enum": ["curve", "elbow", "line"]
+        },
+        "sp": {
+          "type": "integer",
+          "description": "Optional split index for two-sided layouts."
+        },
+        "hg": {
+          "type": "integer",
+          "description": "Optional horizontal/main connector gap."
+        },
+        "vg": {
+          "type": "integer",
+          "description": "Optional sibling vertical/cross gap."
+        },
+        "clientUid": {
+          "type": "integer",
+          "description": "Optional node ID sequence counter."
+        },
+        "theme": {
+          "type": "object",
+          "description": "Native shallow theme map (excluding large base64 wallpaper images)."
+        },
+        "frame": {
+          "type": "object",
+          "description": "Optional frame border configuration map."
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Flattened list of node maps preserving parentId, order, text, styling, connector offsets (el, ey), notes, and importance tags (max 1500)."
+        },
+        "texts": {
+          "type": "array",
+          "description": "Free and inference text overlay maps (max 200)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["mapId", "ownerId", "sheetIndex", "sheetName", "layout", "edge", "nodes", "texts", "createdAt", "updatedAt"]
+    },
+    "ProjectDoc": {
+      "title": "ProjectDoc",
+      "description": "Synced project grouping multiple ClockMind mind maps.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "description": "Stable project ID matching document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Project display name.",
+          "maxLength": 160
+        },
+        "desc": {
+          "type": "string",
+          "description": "Optional project description.",
+          "maxLength": 600
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex accent color.",
+          "maxLength": 20
+        },
+        "icon": {
+          "type": "string",
+          "description": "Emoji icon.",
+          "maxLength": 16
+        },
+        "docIds": {
+          "type": "array",
+          "description": "Bounded list of mind map IDs belonging to this project (max 500)."
+        },
+        "clientUpdatedAt": {
+          "type": "integer",
+          "description": "Client millisecond epoch timestamp used for device merge."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["projectId", "ownerId", "name", "desc", "color", "icon", "docIds", "clientUpdatedAt", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile containing email and last sync timestamp, strictly readable/writable by the owner."
+    },
+    "/users/{userId}/maps/{mapId}": {
+      "schema": { "$ref": "#/entities/MindMapDoc" },
+      "description": "User-owned mind map metadata documents for cross-device sync."
+    },
+    "/users/{userId}/maps/{mapId}/sheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/MindMapSheet" },
+      "description": "Sheet content documents belonging to a user-owned mind map."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectDoc" },
+      "description": "User-owned project grouping documents referencing mind map IDs."
+    }
+  }
+}

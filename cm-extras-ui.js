@@ -1009,6 +1009,7 @@
   }
   function saveProjects() {
     xSet(PROJ_KEY, projects);
+    if (typeof window.__cmCloudNotifySave === 'function') window.__cmCloudNotifySave();
   }
   function getProjectOfDoc(docId) {
     return projects.find((p) => Array.isArray(p.docIds) && p.docIds.includes(docId)) || null;
@@ -1970,6 +1971,22 @@
     // Re-sync FX canvas on window resize
     window.addEventListener('resize', resizeFx);
   }
+
+  C.getProjects = function () {
+    loadProjects();
+    return projects.slice();
+  };
+  C.setProjects = function (next) {
+    projects = Array.isArray(next) ? next : [];
+    saveProjects();
+    ensureHomeProjectUI();
+    renderHomeProjects();
+  };
+  C.reloadProjects = function () {
+    loadProjects();
+    ensureHomeProjectUI();
+    renderHomeProjects();
+  };
 
   function boot() {
     C.initStudyModules();
