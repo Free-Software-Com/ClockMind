@@ -67,6 +67,8 @@ const TXT = {
     never: 'Chưa đồng bộ',
     doneSync: (u, d, pU, pD, sk) =>
       `Đồng bộ xong: ↑${u} sơ đồ · ↓${d} sơ đồ · ↑${pU} project · ↓${pD} project` + (sk ? ` (bỏ qua ${sk} mục quá lớn)` : ''),
+    defaultMap: 'Sơ đồ',
+    syncErr: 'Đồng bộ gặp lỗi. Hãy thử lại sau.',
   },
   en: {
     btnOut: 'Account',
@@ -94,6 +96,8 @@ const TXT = {
     never: 'Never synced',
     doneSync: (u, d, pU, pD, sk) =>
       `Sync complete: ↑${u} maps · ↓${d} maps · ↑${pU} projects · ↓${pD} projects` + (sk ? ` (skipped ${sk} oversized)` : ''),
+    defaultMap: 'Mind Map',
+    syncErr: 'Sync encountered an error. Please try again later.',
   },
   zh: {
     btnOut: '账号',
@@ -121,6 +125,8 @@ const TXT = {
     never: '尚未同步',
     doneSync: (u, d, pU, pD, sk) =>
       `同步完成：↑${u} 导图 · ↓${d} 导图 · ↑${pU} 项目 · ↓${pD} 项目` + (sk ? `（跳过 ${sk} 个过大文档）` : ''),
+    defaultMap: '导图',
+    syncErr: '同步出错，请稍后重试。',
   },
 }[LANG];
 
@@ -283,7 +289,7 @@ function collectLocalImages(docObj) {
 
 function rebuildTree(nodes, localImgs) {
   if (!Array.isArray(nodes) || !nodes.length) {
-    return { id: 'root', t: 'Sơ đồ', c: [] };
+    return { id: 'root', t: TXT.defaultMap, c: [] };
   }
   const byId = new Map();
   const kidsMap = new Map();
@@ -321,7 +327,7 @@ function rebuildTree(nodes, localImgs) {
   }
 
   if (!rootNode) rootNode = byId.values().next().value;
-  return rootNode || { id: 'root', t: 'Sơ đồ', c: [] };
+  return rootNode || { id: 'root', t: TXT.defaultMap, c: [] };
 }
 
 function sanitizeTexts(texts) {
@@ -499,7 +505,7 @@ async function uploadMap(user, idxEntry, localDoc) {
   }
 
   const metaFields = {
-    name: clampStr(idxEntry.name || activeSheet.root?.t || 'Sơ đồ', 200),
+    name: clampStr(idxEntry.name || activeSheet.root?.t || TXT.defaultMap, 200),
     layout: sanitizeLayout(activeSheet.layout),
     edge: sanitizeEdge(activeSheet.edge),
     nodeCount: Math.min(5000, activeNodes.length),
@@ -613,7 +619,7 @@ async function downloadMap(user, cloudMeta, localDoc) {
   return {
     entry: {
       id: mapId,
-      name: cloudMeta.name || activeS.root?.t || 'Sơ đồ',
+      name: cloudMeta.name || activeS.root?.t || TXT.defaultMap,
       upd: Number(cloudMeta.clientUpdatedAt) || Date.now(),
     },
     docData: {
@@ -807,7 +813,7 @@ async function syncAll(mode = 'merge') {
       setStatus('err', TXT.quotaErr);
       notifyToast(TXT.quotaErr);
     } else {
-      setStatus('err', 'Đồng bộ gặp lỗi. Hãy thử lại sau.');
+      setStatus('err', TXT.syncErr);
       console.error('ClockMind Cloud Sync error:', err);
     }
   } finally {
