@@ -387,8 +387,7 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
-        flex: 1;
-        min-height: 0;
+        flex: 1 0 auto;
       }
       .cmp-radar-stage {
         flex-direction: column;
@@ -483,6 +482,14 @@
         padding: 8px 0;
         border-bottom: 1px solid color-mix(in srgb, var(--line, #e2e8f0) 65%, transparent);
       }
+      @media (max-width: 640px) {
+        .cmp-preview-row {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+        }
+        .cmp-preview-row input[type="text"] {
+          grid-column: 1 / -1;
+        }
+      }
       .cmp-ta {
         width: 100%;
         min-height: 110px;
@@ -501,6 +508,7 @@
         align-items: baseline;
         gap: 10px;
         width: 100%;
+        flex-shrink: 0;
         text-align: left;
         background: transparent;
         border: 0;
@@ -560,7 +568,7 @@
       }
       .cmp-fc-list {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
         gap: 12px;
         width: 100%;
       }
@@ -614,6 +622,9 @@
         font-weight: 700;
         white-space: nowrap;
       }
+      @media (max-width: 520px) {
+        .cmp-fc-status { white-space: normal; }
+      }
       .cmp-fc-status.st-incorrect { color: #dc2626; }
       .cmp-fc-status.st-outdated { color: #b45309; }
       .cmp-fc-status.st-correct { color: #059669; }
@@ -647,9 +658,11 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        flex-wrap: wrap;
+        gap: 8px 10px;
         font-size: 13px;
         padding: 4px 0;
+        overflow-wrap: anywhere;
       }
       .cmp-fc-sources {
         display: flex;
@@ -1660,7 +1673,7 @@
                   </div>
                 </div>
               ` : ''}
-              <div class="cml-field" style="flex:1;min-height:0">
+              <div class="cml-field cml-log-field">
                 <label>${lg === 'en' ? 'All nodes by urgency' : lg === 'zh' ? '按紧急度排序' : 'Xếp hạng độ gấp'}</label>
                 <div class="cml-log">
                   ${nodes.slice().sort((a, b) => (a.dLeft ?? 9999) - (b.dLeft ?? 9999)).map((o) => `

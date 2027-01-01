@@ -811,10 +811,17 @@
         overflow-y: auto;
         min-height: 0;
       }
+      .cml-deck > * { flex-shrink: 0; }
       .cml-field {
         display: flex;
         flex-direction: column;
         gap: 6px;
+      }
+      .cml-field.cml-log-field {
+        flex: 1 0 180px;
+        min-height: 180px;
+        max-height: 360px;
+        overflow: hidden;
       }
       .cml-field label {
         font-size: 12px;
@@ -857,8 +864,10 @@
         font-family: inherit;
         font-size: 12px;
         font-weight: 600;
+        line-height: 1.25;
         cursor: pointer;
-        white-space: nowrap;
+        white-space: normal;
+        text-align: center;
       }
       .cml-seg button.on {
         background: var(--panel-solid, #fff);
@@ -885,15 +894,18 @@
         font-variant-numeric: tabular-nums;
       }
       .cml-log {
-        flex: 1;
-        min-height: 110px;
+        flex: 1 1 auto;
+        min-height: 0;
         overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 4px;
         font-size: 12px;
+        overscroll-behavior: contain;
       }
+      .cml-log > * { flex-shrink: 0; }
       .cml-log-item {
+        width: 100%;
         text-align: left;
         background: transparent;
         border: 0;
@@ -904,6 +916,7 @@
         font-family: inherit;
         font-size: 12px;
         line-height: 1.4;
+        overflow-wrap: anywhere;
       }
       .cml-log-item:hover { color: var(--acc, #2563eb); }
       .cml-log-item span { color: var(--mute, #64748b); font-variant-numeric: tabular-nums; margin-right: 6px; }
@@ -932,6 +945,7 @@
         flex-direction: column;
         gap: 12px;
       }
+      .cml-pane > * { flex-shrink: 0; }
       .cml-toolbar {
         display: flex;
         align-items: center;
@@ -947,8 +961,7 @@
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 10px 18px;
-        flex: 1;
-        min-height: 0;
+        flex: 0 0 auto;
         align-content: start;
       }
       .cml-match-col {
@@ -1000,6 +1013,7 @@
       .cml-cloze-row {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 8px;
         padding: 8px 10px;
         border-bottom: 1px solid color-mix(in srgb, var(--line, #e2e8f0) 65%, transparent);
@@ -1007,7 +1021,7 @@
       }
       .cml-cloze-row input {
         flex: 1;
-        min-width: 160px;
+        min-width: min(160px, 100%);
         max-width: 520px;
         height: 36px;
         padding: 0 10px;
@@ -1042,6 +1056,7 @@
       .cml-seq-item {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 10px;
         padding: 10px 12px;
         border-radius: 11px;
@@ -1065,6 +1080,8 @@
       }
       .cml-seq-txt {
         flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
         font-size: 13.5px;
         font-weight: 600;
       }
@@ -1214,11 +1231,13 @@
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
+        flex-wrap: wrap;
         gap: 12px;
         padding: 10px 0;
         border-bottom: 1px solid color-mix(in srgb, var(--line, #e2e8f0) 68%, transparent);
         font-size: 13px;
         line-height: 1.5;
+        overflow-wrap: anywhere;
       }
       .cml-ins-item:last-child { border-bottom: 0; }
       .cml-ins-tag {
@@ -1259,6 +1278,7 @@
         }
         .cml-stage { padding: 8px; }
         .cml-deck { border-left: 0; border-top: 1px solid var(--line, rgba(15,23,42,.12)); padding: 10px 12px max(10px, env(safe-area-inset-bottom, 10px)); gap: 8px; }
+        .cml-field.cml-log-field { flex: 1 0 140px; min-height: 140px; max-height: 280px; }
         .cml-pane { padding: 12px 12px max(16px, env(safe-area-inset-bottom, 16px)); }
         .cml-match-grid, .cml-quiz-opts { grid-template-columns: 1fr; }
       }
@@ -1936,7 +1956,7 @@
               <div class="cml-stat"><span>${esc(L.statDepth)}</span><b>${chain.depthReached}</b></div>
               <div class="cml-stat"><span>${esc(L.statStep)}</span><b>${chain.cursor} / ${chain.steps.length}</b></div>
             </div>
-            <div class="cml-field" style="flex:1;min-height:0">
+            <div class="cml-field cml-log-field">
               <label>${esc(L.logTitle)}</label>
               <div class="cml-log">
                 ${chain.log.length
