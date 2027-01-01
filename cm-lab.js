@@ -237,10 +237,10 @@
       };
     }
     return {
-      btnLab: 'Mô phỏng',
-      btnLabTip: 'Mô phỏng phản ứng dây chuyền & game học thuộc từ sơ đồ này',
+      btnLab: 'Phòng thí nghiệm',
+      btnLabTip: 'Phòng thí nghiệm học tập, kiểm chứng thông tin & game từ sơ đồ này',
       title: 'Phòng thí nghiệm & Game học tập',
-      sub: 'Mô phỏng phản ứng dây chuyền và các trò chơi ghi nhớ trực tiếp từ sơ đồ hiện tại.',
+      sub: 'Kiểm chứng thông tin, mô phỏng phản ứng dây chuyền và game ghi nhớ trực tiếp từ sơ đồ hiện tại.',
       wiTitle: 'Tìm ảnh web',
       wiSub: 'Tìm ảnh miễn phí hoặc dán link ảnh trực tiếp vào ô.',
       wiSearch: 'Tìm ảnh',
@@ -500,19 +500,31 @@
       #cml-ov {
         position: fixed;
         inset: 0;
+        width: 100%;
+        height: 100dvh;
+        max-width: 100vw;
+        box-sizing: border-box;
         z-index: 99980;
         display: none;
         align-items: center;
         justify-content: center;
         padding: 16px;
-        background: rgba(15, 23, 42, 0.54);
+        overflow: hidden;
+        background: rgba(15, 23, 42, 0.56);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
       }
+      #cml-ov *, #cml-ov *::before, #cml-ov *::after {
+        box-sizing: border-box;
+      }
       #cml-ov.open { display: flex; }
       .cml-dlg {
-        width: min(1220px, 96vw);
-        height: min(88vh, 860px);
+        width: min(1220px, 100%);
+        max-width: 100%;
+        height: min(88dvh, 860px);
+        max-height: 100%;
+        min-width: 0;
+        min-height: 0;
         display: flex;
         flex-direction: column;
         background: var(--panel-solid, var(--panel, #fff));
@@ -527,38 +539,48 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
-        padding: 16px 20px;
+        gap: 12px;
+        min-width: 0;
+        padding: 14px 18px;
         border-bottom: 1px solid var(--line, rgba(15,23,42,.12));
         background: color-mix(in srgb, var(--panel-solid, #fff) 90%, var(--soft, #f1f5f9));
         flex: none;
       }
+      .cml-hd > div {
+        min-width: 0;
+        flex: 1;
+      }
       .cml-hd h3 {
         margin: 0;
-        font-size: 17px;
+        font-size: 16.5px;
         font-weight: 700;
         letter-spacing: -0.015em;
         color: var(--ink, #0f172a);
       }
       .cml-hd-sub {
-        font-size: 12.5px;
+        font-size: 12px;
         color: var(--mute, #64748b);
         margin-top: 2px;
+        line-height: 1.35;
       }
       .cml-tabs {
         display: flex;
         gap: 4px;
-        padding: 8px 20px;
+        min-width: 0;
+        max-width: 100%;
+        padding: 8px 16px;
         border-bottom: 1px solid var(--line, rgba(15,23,42,.1));
         background: var(--panel-solid, #fff);
         overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: thin;
         flex: none;
       }
       .cml-tabs button {
         border: 1px solid transparent;
         background: transparent;
         color: var(--mute, #64748b);
-        padding: 8px 14px;
+        padding: 8px 13px;
         border-radius: 9px;
         font-family: inherit;
         font-size: 13px;
@@ -579,6 +601,7 @@
       }
       .cml-body {
         flex: 1;
+        min-width: 0;
         min-height: 0;
         overflow: hidden;
         display: flex;
@@ -654,23 +677,30 @@
       }
       .cml-stage {
         position: relative;
+        min-width: 0;
         min-height: 0;
         overflow: auto;
         background:
           radial-gradient(color-mix(in srgb, var(--line, #cbd5e1) 58%, transparent) 1px, transparent 1px),
           var(--soft, #f8fafc);
         background-size: 22px 22px;
-        padding: 16px;
+        padding: 14px;
         display: flex;
-        align-items: center;
-        justify-content: center;
+        align-items: safe center;
+        justify-content: safe center;
       }
       .cml-stage svg {
         display: block;
         max-width: 100%;
         height: auto;
-        min-height: 320px;
+        flex-shrink: 0;
         overflow: visible;
+      }
+      .cml-stage svg.cmp-radar-svg {
+        width: 100%;
+        max-width: 680px;
+        height: auto;
+        overflow: hidden;
       }
       .cml-edge {
         fill: none;
@@ -1175,8 +1205,23 @@
         .cml-st-grid { grid-template-columns: 1fr; }
       }
       @media (max-width: 820px) {
-        .cml-split { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 52%) 1fr; }
-        .cml-deck { border-left: 0; border-top: 1px solid var(--line, rgba(15,23,42,.12)); }
+        #cml-ov {
+          padding: max(6px, env(safe-area-inset-top, 6px)) 6px max(6px, env(safe-area-inset-bottom, 6px)) 6px;
+          align-items: stretch;
+        }
+        .cml-dlg {
+          width: 100%;
+          height: 100%;
+          max-height: 100%;
+          border-radius: 14px;
+        }
+        .cml-split {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: minmax(250px, 50%) minmax(0, 1fr);
+        }
+        .cml-stage { padding: 10px; }
+        .cml-deck { border-left: 0; border-top: 1px solid var(--line, rgba(15,23,42,.12)); padding: 12px 14px; }
+        .cml-pane { padding: 14px 14px 20px; }
         .cml-match-grid, .cml-quiz-opts { grid-template-columns: 1fr; }
       }
       @media (max-width: 560px) {
@@ -2369,7 +2414,7 @@
     function renderBody() {
       const body = ov.querySelector('.cml-body');
       if (!body) return;
-      const allowSmall = tab === 'stats' || tab === 'voice' || tab === 'decay' || tab === 'energy' || tab === 'urgency' || tab === 'pomodoro' || tab === 'timetravel';
+      const allowSmall = tab === 'stats' || tab === 'factcheck' || tab === 'voice' || tab === 'decay' || tab === 'energy' || tab === 'urgency' || tab === 'pomodoro' || tab === 'timetravel';
       if (tree.list.length < 3 && !allowSmall) {
         body.innerHTML = `
           <div class="cml-empty">

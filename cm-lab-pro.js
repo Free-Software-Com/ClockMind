@@ -14,6 +14,7 @@
   const LANG = () => (window.__LANG || 'vi');
   const META_KEY = 'cml-node-meta-v1';
   const BEST_KEY = 'cml-lab-best-v1';
+  const FC_KEY = 'cml-factcheck-v1';
   const DAY_MS = 86400000;
 
   const esc = (s) =>
@@ -127,6 +128,27 @@
     const b = loadBest();
     b[k] = v;
     try { localStorage.setItem(BEST_KEY, JSON.stringify(b)); } catch (_e) {}
+  }
+
+  // ---- Fact-check history (tracks previously verified-correct nodes) ----
+  const normTxt = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  function loadFcHistory() {
+    try { return JSON.parse(localStorage.getItem(FC_KEY) || '{}') || {}; } catch (_e) { return {}; }
+  }
+  function saveFcHistory(all) {
+    try { localStorage.setItem(FC_KEY, JSON.stringify(all)); } catch (_e) {}
+  }
+  function getMapFcHistory() {
+    const all = loadFcHistory();
+    const k = mapKey();
+    if (!all[k]) all[k] = {};
+    return { all, map: all[k] };
+  }
+  function safeHref(url) {
+    try {
+      const u = new URL(String(url || ''));
+      return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : '';
+    } catch (_e) { return ''; }
   }
 
   // Gentle synthesized game audio (Web Audio API)
@@ -425,9 +447,181 @@
         resize: vertical;
         box-sizing: border-box;
       }
+      /* ===== URGENCY RANKING SPACING ===== */
+      .cmp-urg-row {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        width: 100%;
+        text-align: left;
+        background: transparent;
+        border: 0;
+        border-bottom: 1px solid color-mix(in srgb, var(--line, #e2e8f0) 65%, transparent);
+        padding: 7px 4px;
+        color: var(--ink, #0f172a);
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 12.5px;
+        line-height: 1.4;
+      }
+      .cmp-urg-row:hover { color: var(--acc, #2563eb); }
+      .cmp-urg-row.sel {
+        background: color-mix(in srgb, var(--acc, #2563eb) 10%, transparent);
+        border-radius: 7px;
+      }
+      .cmp-urg-badge {
+        flex: 0 0 auto;
+        min-width: 72px;
+        font-size: 11.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+      .cmp-urg-title {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .cmp-radar-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--mute, #64748b);
+        justify-content: center;
+      }
+      .cmp-radar-legend i {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        margin-right: 5px;
+        vertical-align: middle;
+      }
+
+      /* ===== FACT-CHECK (KIỂM CHỨNG) ===== */
+      .cmp-fc-sum {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line, rgba(15,23,42,.1));
+        font-size: 12.5px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .cmp-fc-list {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .cmp-fc-card {
+        padding: 14px 16px;
+        border-radius: 13px;
+        border: 1px solid var(--line, rgba(15,23,42,.14));
+        background: var(--panel-solid, #fff);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .cmp-fc-card.is-incorrect {
+        border-color: color-mix(in srgb, #dc2626 42%, var(--line, #e2e8f0));
+        background: color-mix(in srgb, #dc2626 5%, var(--panel-solid, #fff));
+      }
+      .cmp-fc-card.is-outdated {
+        border-color: color-mix(in srgb, #d97706 45%, var(--line, #e2e8f0));
+        background: color-mix(in srgb, #d97706 5%, var(--panel-solid, #fff));
+      }
+      .cmp-fc-card.is-correct {
+        border-color: color-mix(in srgb, #059669 40%, var(--line, #e2e8f0));
+        background: color-mix(in srgb, #059669 4%, var(--panel-solid, #fff));
+      }
+      .cmp-fc-card.is-unchanged_correct {
+        border-color: color-mix(in srgb, var(--acc, #2563eb) 42%, var(--line, #e2e8f0));
+        background: color-mix(in srgb, var(--acc, #2563eb) 5%, var(--panel-solid, #fff));
+      }
+      .cmp-fc-top {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .cmp-fc-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--ink, #0f172a);
+        overflow-wrap: anywhere;
+      }
+      .cmp-fc-status {
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .cmp-fc-status.st-incorrect { color: #dc2626; }
+      .cmp-fc-status.st-outdated { color: #b45309; }
+      .cmp-fc-status.st-correct { color: #059669; }
+      .cmp-fc-status.st-unchanged_correct { color: var(--acc, #2563eb); }
+      .cmp-fc-exp {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--ink, #0f172a);
+      }
+      .cmp-fc-fix {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 9px 12px;
+        border-radius: 9px;
+        background: var(--soft, #f1f5f9);
+        font-size: 13px;
+      }
+      .cmp-fc-ideas {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-top: 6px;
+        border-top: 1px dashed var(--line, rgba(15,23,42,.14));
+      }
+      .cmp-fc-idea {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 13px;
+        padding: 4px 0;
+      }
+      .cmp-fc-sources {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+        padding-top: 10px;
+        border-top: 1px solid var(--line, rgba(15,23,42,.1));
+        font-size: 12px;
+      }
+      .cmp-fc-sources a {
+        color: var(--acc, #2563eb);
+        text-decoration: none;
+        font-weight: 600;
+      }
+      .cmp-fc-sources a:hover { text-decoration: underline; }
+      .cmp-fc-err {
+        padding: 12px 14px;
+        border-radius: 10px;
+        border: 1px solid color-mix(in srgb, #dc2626 42%, var(--line, #e2e8f0));
+        background: color-mix(in srgb, #dc2626 7%, var(--panel-solid, #fff));
+        color: var(--ink, #0f172a);
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
       @media (max-width: 720px) {
         .cmp-cell { width: 30px; height: 30px; font-size: 12px; }
         .cmp-preview-row { grid-template-columns: 1fr 1fr; }
+        .cmp-fc-idea { flex-direction: column; align-items: flex-start; gap: 6px; }
       }
       @media (prefers-reduced-motion: reduce) {
         #g .cml-dim, #g .cml-dusty, #g .cml-tt-hide, .cmp-cell { transition: none !important; }
@@ -819,6 +1013,7 @@
     getTabs() {
       const lg = LANG();
       if (lg === 'en') return {
+        factcheck: 'Fact-Check',
         maze: 'Quiz Maze',
         timetravel: 'Time-Travel',
         pomodoro: 'Focus Timer',
@@ -828,6 +1023,7 @@
         energy: 'Energy Filter',
       };
       if (lg === 'zh') return {
+        factcheck: '信息核查',
         maze: '知识迷宫',
         timetravel: '时间轴',
         pomodoro: '番茄专注',
@@ -837,6 +1033,7 @@
         energy: '精力筛选',
       };
       return {
+        factcheck: 'Kiểm chứng',
         maze: 'Mê cung đố',
         timetravel: 'Dòng thời gian',
         pomodoro: 'Tập trung',
@@ -937,6 +1134,17 @@
       // 7. Energy state
       const en = {
         filter: LIVE.energyFilter || 'all',
+      };
+
+      // 8. Fact-check state
+      const fc = {
+        scope: (typeof sel !== 'undefined' && tree.byId[sel]) ? 'selected' : 'all', // selected | branch | all | custom
+        customText: '',
+        busy: false,
+        error: '',
+        checkedAt: '',
+        results: [], // [{ id, origText, status, verdict, explanation, suggestedText, freshIdeas, applied, addedIdeas: {} }]
+        sources: [],
       };
 
       const stopProTimers = () => {
@@ -1171,41 +1379,130 @@
 
       function renderUrgency() {
         const lg = LANG();
-        const cx = 310, cy = 230;
-        const nodes = tree.list.map((n, idx) => {
+        const W = 680, H = 540;
+        const cx = 340, cy = 282;
+        const ringR = [76, 142, 208];
+        const raw = tree.list.map((n) => {
           const due = meta[n.id]?.due || n.due;
           const dLeft = diffDaysFromToday(due);
-          let ring = 2; // 0 = urgent, 1 = soon, 2 = far/none
+          let ring = 2;
           let lbl = lg === 'en' ? 'No date' : lg === 'zh' ? '未设期限' : 'Chưa hẹn';
           let col = '#64748b';
           if (dLeft !== null) {
-            if (dLeft < 0) { ring = 0; lbl = lg === 'en' ? `Overdue ${-dLeft}d` : `Quá hạn ${-dLeft}n`; col = '#dc2626'; }
-            else if (dLeft <= 1) { ring = 0; lbl = dLeft === 0 ? (lg === 'en' ? 'Today' : 'Hôm nay') : (lg === 'en' ? 'Tomorrow' : 'Ngày mai'); col = '#dc2626'; }
-            else if (dLeft <= 7) { ring = 1; lbl = lg === 'en' ? `${dLeft}d left` : `Còn ${dLeft}n`; col = '#d97706'; }
-            else { ring = 2; lbl = lg === 'en' ? `${dLeft}d left` : `Còn ${dLeft}n`; col = '#0284c7'; }
+            if (dLeft < 0) { ring = 0; lbl = lg === 'en' ? `Overdue ${-dLeft}d` : lg === 'zh' ? `逾期 ${-dLeft}天` : `Quá hạn ${-dLeft}n`; col = '#dc2626'; }
+            else if (dLeft <= 1) { ring = 0; lbl = dLeft === 0 ? (lg === 'en' ? 'Today' : lg === 'zh' ? '今天' : 'Hôm nay') : (lg === 'en' ? 'Tomorrow' : lg === 'zh' ? '明天' : 'Ngày mai'); col = '#dc2626'; }
+            else if (dLeft <= 7) { ring = 1; lbl = lg === 'en' ? `${dLeft}d left` : lg === 'zh' ? `剩 ${dLeft}天` : `Còn ${dLeft}n`; col = '#b45309'; }
+            else { ring = 2; lbl = lg === 'en' ? `${dLeft}d left` : lg === 'zh' ? `剩 ${dLeft}天` : `Còn ${dLeft}n`; col = '#0284c7'; }
           }
-          const radius = ring === 0 ? 68 + (idx % 3) * 14 : ring === 1 ? 135 + (idx % 2) * 16 : 196 + (idx % 2) * 10;
-          const angle = (idx / Math.max(1, tree.list.length)) * Math.PI * 2 - Math.PI / 2;
-          return { n, due, dLeft, ring, lbl, col, x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
+          return { n, due, dLeft, ring, lbl, col };
         });
+
+        // Group by ring and place outside the 12-o'clock label corridor (-90° ± 26°)
+        const byRing = [[], [], []];
+        raw.forEach((o) => byRing[o.ring].push(o));
+        const nodes = [];
+        const arcStart = -Math.PI / 2 + 0.48; // ~-62.5°
+        const arcSpan = Math.PI * 2 - 0.96;   // ~305° clear of top label corridor
+        byRing.forEach((grp, rIdx) => {
+          const baseR = ringR[rIdx];
+          grp.forEach((o, i) => {
+            const frac = grp.length === 1 ? 0.5 : (i + 0.5) / grp.length;
+            const angle = arcStart + frac * arcSpan;
+            const jitter = grp.length > 8 ? ((i % 2 === 0 ? -1 : 1) * 14) : 0;
+            const rad = baseR + jitter;
+            const x = cx + Math.cos(angle) * rad;
+            const y = cy + Math.sin(angle) * rad;
+            const shortTitle = o.n.title.length > 15 ? o.n.title.slice(0, 14) + '…' : o.n.title;
+            const lw = Math.max(54, Math.min(132, shortTitle.length * 6.5 + 14));
+            const lh = 19;
+            // Initial label offset away from center
+            const dyInit = Math.sin(angle) >= 0 ? 18 : -16;
+            nodes.push({
+              ...o,
+              x, y,
+              shortTitle,
+              lw, lh,
+              lx: Math.max(lw / 2 + 12, Math.min(W - lw / 2 - 12, x)),
+              ly: Math.max(lh + 10, Math.min(H - 12, y + dyInit)),
+            });
+          });
+        });
+
+        // Reserve bounding boxes for the 3 top ring labels so node labels never touch them
+        const ringLabelBoxes = [
+          { lx: cx, ly: cy - ringR[0] - 8, lw: 108, lh: 18, text: lg === 'en' ? 'URGENT (0–1d)' : lg === 'zh' ? '紧急 (0–1天)' : 'GẤP (0–1 ngày)', col: '#dc2626' },
+          { lx: cx, ly: cy - ringR[1] - 8, lw: 118, lh: 18, text: lg === 'en' ? 'SOON (2–7d)' : lg === 'zh' ? '近期 (2–7天)' : 'SẮP TỚI (2–7 ngày)', col: '#b45309' },
+          { lx: cx, ly: cy - ringR[2] - 8, lw: 142, lh: 18, text: lg === 'en' ? 'LATER / NO DATE' : lg === 'zh' ? '远期 / 未设期限' : 'CÒN XA / CHƯA HẸN', col: 'var(--mute,#64748b)' },
+        ];
+
+        // Iterative repulsion to keep all node labels mutually non-overlapping
+        for (let iter = 0; iter < 14; iter++) {
+          for (let i = 0; i < nodes.length; i++) {
+            const a = nodes[i];
+            // Push away from reserved ring labels
+            for (const rb of ringLabelBoxes) {
+              const ox = (a.lw + rb.lw) / 2 + 6 - Math.abs(a.lx - rb.lx);
+              const oy = (a.lh + rb.lh) / 2 + 5 - Math.abs(a.ly - rb.ly);
+              if (ox > 0 && oy > 0) {
+                a.lx += a.lx >= rb.lx ? Math.max(8, ox * 0.7) : -Math.max(8, ox * 0.7);
+                a.ly += oy * 0.35;
+              }
+            }
+            // Push away from other node labels
+            for (let j = i + 1; j < nodes.length; j++) {
+              const b = nodes[j];
+              const ox = (a.lw + b.lw) / 2 + 6 - Math.abs(a.lx - b.lx);
+              const oy = (a.lh + b.lh) / 2 + 4 - Math.abs(a.ly - b.ly);
+              if (ox > 0 && oy > 0) {
+                if (oy <= ox) {
+                  const push = oy / 2 + 2;
+                  if (a.ly <= b.ly) { a.ly -= push; b.ly += push; }
+                  else { a.ly += push; b.ly -= push; }
+                } else {
+                  const push = ox / 2 + 2;
+                  if (a.lx <= b.lx) { a.lx -= push; b.lx += push; }
+                  else { a.lx += push; b.lx -= push; }
+                }
+              }
+            }
+            // Clamp cleanly inside SVG viewBox
+            a.lx = Math.max(a.lw / 2 + 10, Math.min(W - a.lw / 2 - 10, a.lx));
+            a.ly = Math.max(a.lh + 8, Math.min(H - 10, a.ly));
+          }
+        }
+
         const selObj = nodes.find((x) => x.n.id === ug.selectedId) || nodes[0];
         return `
           <div class="cml-split">
-            <div class="cml-stage">
-              <svg viewBox="0 0 620 460" width="620" height="460">
-                <circle cx="${cx}" cy="${cy}" r="205" fill="none" stroke="var(--line,#cbd5e1)" stroke-dasharray="5 5"/>
-                <circle cx="${cx}" cy="${cy}" r="142" fill="none" stroke="rgba(217,119,6,0.4)" stroke-dasharray="5 5"/>
-                <circle cx="${cx}" cy="${cy}" r="84" fill="rgba(220,38,38,0.06)" stroke="rgba(220,38,38,0.48)"/>
-                <circle cx="${cx}" cy="${cy}" r="14" fill="var(--ink,#0f172a)"/>
-                <text x="${cx}" y="${cy - 88}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#dc2626">${lg === 'en' ? 'URGENT (0–1d)' : lg === 'zh' ? '紧急 (0–1天)' : 'GẤP (0–1 ngày)'}</text>
-                <text x="${cx}" y="${cy - 146}" text-anchor="middle" font-size="10.5" font-weight="600" fill="#b45309">${lg === 'en' ? 'SOON (2–7d)' : lg === 'zh' ? '近期 (2–7天)' : 'SẮP TỚI (2–7 ngày)'}</text>
-                <text x="${cx}" y="${cy - 210}" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--mute,#64748b)">${lg === 'en' ? 'LATER / NO DATE' : lg === 'zh' ? '远期 / 未设期限' : 'CÒN XA / CHƯA HẸN'}</text>
-                ${nodes.map((o) => `
-                  <g class="cml-node" data-ug-node="${esc(o.n.id)}" transform="translate(${o.x},${o.y})">
-                    <circle r="${o.n.id === ug.selectedId ? 11 : 8}" fill="${o.col}" stroke="#fff" stroke-width="2"/>
-                    <text x="0" y="-12" text-anchor="middle" font-size="11" font-weight="${o.n.id === ug.selectedId ? 700 : 600}" fill="var(--ink,#0f172a)">${esc(o.n.title.length > 14 ? o.n.title.slice(0, 13) + '…' : o.n.title)}</text>
+            <div class="cml-stage" style="flex-direction:column;gap:8px">
+              <div class="cmp-radar-legend">
+                <span><i style="background:#dc2626"></i>${lg === 'en' ? 'Urgent (0–1d)' : lg === 'zh' ? '紧急 (0–1天)' : 'Gấp (0–1 ngày)'}</span>
+                <span><i style="background:#b45309"></i>${lg === 'en' ? 'Soon (2–7d)' : lg === 'zh' ? '近期 (2–7天)' : 'Sắp tới (2–7 ngày)'}</span>
+                <span><i style="background:#0284c7"></i>${lg === 'en' ? 'Later' : lg === 'zh' ? '远期' : 'Còn xa'}</span>
+                <span><i style="background:#64748b"></i>${lg === 'en' ? 'No date' : lg === 'zh' ? '未设期限' : 'Chưa hẹn'}</span>
+              </div>
+              <svg class="cmp-radar-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+                <circle cx="${cx}" cy="${cy}" r="${ringR[2]}" fill="none" stroke="var(--line,#cbd5e1)" stroke-dasharray="5 5"/>
+                <circle cx="${cx}" cy="${cy}" r="${ringR[1]}" fill="none" stroke="rgba(217,119,6,0.42)" stroke-dasharray="5 5"/>
+                <circle cx="${cx}" cy="${cy}" r="${ringR[0]}" fill="rgba(220,38,38,0.06)" stroke="rgba(220,38,38,0.48)"/>
+                <circle cx="${cx}" cy="${cy}" r="11" fill="var(--ink,#0f172a)"/>
+                ${ringLabelBoxes.map((rb) => `
+                  <g pointer-events="none">
+                    <rect x="${rb.lx - rb.lw / 2}" y="${rb.ly - 12}" width="${rb.lw}" height="${rb.lh}" rx="5" fill="var(--soft,#f8fafc)" opacity="0.94"/>
+                    <text x="${rb.lx}" y="${rb.ly + 1}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${rb.col}">${esc(rb.text)}</text>
                   </g>
                 `).join('')}
+                ${nodes.map((o) => {
+                  const distLbl = Math.hypot(o.lx - o.x, o.ly - o.y);
+                  return `
+                    <g class="cml-node" data-ug-node="${esc(o.n.id)}">
+                      ${distLbl > 26 ? `<line x1="${o.x}" y1="${o.y}" x2="${o.lx}" y2="${o.ly - 4}" stroke="${o.col}" stroke-width="1" opacity="0.45"/>` : ''}
+                      <circle cx="${o.x}" cy="${o.y}" r="${o.n.id === ug.selectedId ? 10 : 7.5}" fill="${o.col}" stroke="var(--panel-solid,#fff)" stroke-width="2"/>
+                      <rect x="${o.lx - o.lw / 2}" y="${o.ly - 12}" width="${o.lw}" height="${o.lh}" rx="5" fill="var(--soft,#f8fafc)" opacity="0.9"/>
+                      <text x="${o.lx}" y="${o.ly + 1}" text-anchor="middle" font-size="11" font-weight="${o.n.id === ug.selectedId ? 700 : 600}" fill="var(--ink,#0f172a)">${esc(o.shortTitle)}</text>
+                    </g>
+                  `;
+                }).join('')}
               </svg>
             </div>
             <aside class="cml-deck">
@@ -1216,10 +1513,10 @@
                   <small style="color:${selObj.col};font-weight:700">${esc(selObj.lbl)}</small>
                   <input type="date" id="cmp-ug-date" class="cml-input" value="${esc(selObj.due || '')}">
                   <div class="cml-row-btns">
-                    <button type="button" class="cml-btn" data-ug-q="0">${lg === 'en' ? 'Today' : 'Hôm nay'}</button>
-                    <button type="button" class="cml-btn" data-ug-q="1">${lg === 'en' ? '+1d' : 'Mai'}</button>
+                    <button type="button" class="cml-btn" data-ug-q="0">${lg === 'en' ? 'Today' : lg === 'zh' ? '今天' : 'Hôm nay'}</button>
+                    <button type="button" class="cml-btn" data-ug-q="1">${lg === 'en' ? '+1d' : lg === 'zh' ? '明天' : 'Mai'}</button>
                     <button type="button" class="cml-btn" data-ug-q="5">+5d</button>
-                    <button type="button" class="cml-btn ghost" data-ug-q="clear">${lg === 'en' ? 'Clear' : 'Bỏ hạn'}</button>
+                    <button type="button" class="cml-btn ghost" data-ug-q="clear">${lg === 'en' ? 'Clear' : lg === 'zh' ? '清除' : 'Bỏ hạn'}</button>
                   </div>
                 </div>
               ` : ''}
@@ -1227,13 +1524,167 @@
                 <label>${lg === 'en' ? 'All nodes by urgency' : lg === 'zh' ? '按紧急度排序' : 'Xếp hạng độ gấp'}</label>
                 <div class="cml-log">
                   ${nodes.slice().sort((a, b) => (a.dLeft ?? 9999) - (b.dLeft ?? 9999)).map((o) => `
-                    <button type="button" class="cml-log-item" data-ug-node="${esc(o.n.id)}">
-                      <span style="color:${o.col};font-weight:700">${esc(o.lbl)}</span>${esc(o.n.title)}
+                    <button type="button" class="cmp-urg-row ${o.n.id === ug.selectedId ? 'sel' : ''}" data-ug-node="${esc(o.n.id)}">
+                      <span class="cmp-urg-badge" style="color:${o.col}">${esc(o.lbl)}</span>
+                      <span class="cmp-urg-title">${esc(o.n.title)}</span>
                     </button>
                   `).join('')}
                 </div>
               </div>
             </aside>
+          </div>
+        `;
+      }
+
+      // ---- Fact-Check (Kiểm chứng) Helpers & Renderer ----
+      function gatherFactCheckItems() {
+        if (fc.scope === 'custom') {
+          const lines = fc.customText
+            .split(/\n+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 12);
+          return lines.map((line, i) => ({
+            id: `custom-${i}`,
+            text: line,
+            note: '',
+            path: '',
+            isCustom: true,
+            previouslyVerifiedCorrect: false,
+          }));
+        }
+        const { map: hist } = getMapFcHistory();
+        const curSel = (typeof sel !== 'undefined' && tree.byId[sel]) ? String(sel) : (tree.list[0]?.id || '');
+        let picked = [];
+        if (fc.scope === 'selected' && curSel && tree.byId[curSel]) {
+          picked = [tree.byId[curSel]];
+        } else if (fc.scope === 'branch' && curSel && tree.byId[curSel]) {
+          const out = [];
+          const stack = [curSel];
+          const seen = new Set();
+          while (stack.length && out.length < 15) {
+            const id = stack.shift();
+            if (seen.has(id) || !tree.byId[id]) continue;
+            seen.add(id);
+            out.push(tree.byId[id]);
+            (tree.byId[id].childrenIds || []).forEach((cid) => stack.push(cid));
+          }
+          picked = out;
+        } else {
+          picked = tree.list.slice(0, 15);
+        }
+        return picked.map((n) => {
+          const prev = hist[n.id];
+          const prevOk = Boolean(
+            prev &&
+            (prev.status === 'correct' || prev.status === 'unchanged_correct') &&
+            normTxt(prev.checkedText) === normTxt(n.title)
+          );
+          return {
+            id: n.id,
+            text: n.title,
+            note: n.note || '',
+            path: n.path.slice(0, -1).join(' → '),
+            isCustom: false,
+            previouslyVerifiedCorrect: prevOk,
+          };
+        });
+      }
+
+      function fcStatusMeta(status) {
+        const lg = LANG();
+        if (status === 'incorrect') return { cls: 'st-incorrect', card: 'is-incorrect', glyph: '✕', lbl: lg === 'en' ? 'Needs correction' : lg === 'zh' ? '需要修正' : 'Cần sửa' };
+        if (status === 'outdated') return { cls: 'st-outdated', card: 'is-outdated', glyph: '▲', lbl: lg === 'en' ? 'Outdated' : lg === 'zh' ? 'Cần cập nhật' : 'Cần cập nhật' };
+        if (status === 'unchanged_correct') return { cls: 'st-unchanged_correct', card: 'is-unchanged_correct', glyph: '✓', lbl: lg === 'en' ? 'Still accurate — Fresh ideas' : lg === 'zh' ? '依然正确 — 新建议' : 'Đúng như cũ — Gợi ý mới' };
+        return { cls: 'st-correct', card: 'is-correct', glyph: '✓', lbl: lg === 'en' ? 'Accurate' : lg === 'zh' ? '准确' : 'Chính xác' };
+      }
+
+      function renderFactCheck() {
+        const lg = LANG();
+        const { map: hist } = getMapFcHistory();
+        const prevCount = tree.list.filter((n) => hist[n.id] && (hist[n.id].status === 'correct' || hist[n.id].status === 'unchanged_correct')).length;
+        const selNode = (typeof sel !== 'undefined' && tree.byId[sel]) ? tree.byId[sel] : null;
+        const counts = { correct: 0, unchanged_correct: 0, outdated: 0, incorrect: 0 };
+        fc.results.forEach((r) => { if (counts[r.status] != null) counts[r.status] += 1; });
+        return `
+          <div class="cml-pane" style="max-width:920px">
+            <div class="cml-toolbar">
+              <div class="cml-seg" style="display:flex;flex-wrap:wrap;width:auto">
+                <button type="button" class="${fc.scope === 'selected' ? 'on' : ''}" data-fc-scope="selected">${lg === 'en' ? 'Selected cell' : lg === 'zh' ? '当前节点' : 'Ô đang chọn'}</button>
+                <button type="button" class="${fc.scope === 'branch' ? 'on' : ''}" data-fc-scope="branch">${lg === 'en' ? 'Branch' : lg === 'zh' ? '当前分支' : 'Cả nhánh'}</button>
+                <button type="button" class="${fc.scope === 'all' ? 'on' : ''}" data-fc-scope="all">${lg === 'en' ? 'Whole map' : lg === 'zh' ? '整张导图' : 'Toàn bộ sơ đồ'}</button>
+                <button type="button" class="${fc.scope === 'custom' ? 'on' : ''}" data-fc-scope="custom">${lg === 'en' ? 'Custom text' : lg === 'zh' ? '自定义文本' : 'Tự nhập'}</button>
+              </div>
+              <button type="button" class="cml-btn pri" id="cmp-fc-run" ${fc.busy ? 'disabled' : ''}>
+                ${fc.busy ? (lg === 'en' ? 'Checking web…' : lg === 'zh' ? '核查中…' : 'Đang kiểm chứng…') : (lg === 'en' ? 'Verify now' : lg === 'zh' ? '立即核查' : 'Kiểm chứng ngay')}
+              </button>
+            </div>
+            <p class="cml-hint">
+              ${lg === 'en'
+                ? `Checks facts against live web search. Wrong items get a 1-click fix; items still accurate as before get fresh new ideas.`
+                : lg === 'zh'
+                  ? `结合实时网页搜索核查内容：错误项给出修改建议，与之前一样正确的项则推荐新思路。`
+                  : `Đối chiếu trực tiếp bằng tìm kiếm web: mục sai/cũ sẽ gợi ý sửa 1 chạm; mục đúng như cũ sẽ đề xuất ý tưởng mới.`}
+              ${selNode && fc.scope === 'selected' ? ` <b>(${esc(selNode.t || selNode.title)})</b>` : ''}
+              ${prevCount ? ` · <span class="cml-num">${lg === 'en' ? `${prevCount} verified earlier` : lg === 'zh' ? `已核查 ${prevCount} 项` : `Đã từng xác nhận đúng ${prevCount} ô`}</span>` : ''}
+            </p>
+            ${fc.scope === 'custom' ? `
+              <textarea class="cmp-ta" id="cmp-fc-ta" placeholder="${lg === 'en' ? 'Enter one claim per line to verify…' : lg === 'zh' ? '每行输入一条要核查的内容…' : 'Mỗi dòng 1 ý cần kiểm chứng (ví dụ: Số dân Việt Nam hiện nay là 85 triệu người)…'}">${esc(fc.customText)}</textarea>
+            ` : ''}
+            ${fc.error ? `<div class="cmp-fc-err">${esc(fc.error)}</div>` : ''}
+            ${fc.results.length ? `
+              <div class="cmp-fc-sum">
+                <span style="color:#059669">✓ ${counts.correct} ${lg === 'en' ? 'accurate' : lg === 'zh' ? '准确' : 'chính xác'}</span>
+                <span style="color:var(--acc,#2563eb)">✓ ${counts.unchanged_correct} ${lg === 'en' ? 'still accurate' : lg === 'zh' ? 'đúng như cũ' : 'đúng như cũ'}</span>
+                <span style="color:#b45309">▲ ${counts.outdated} ${lg === 'en' ? 'outdated' : lg === 'zh' ? '需更新' : 'cần cập nhật'}</span>
+                <span style="color:#dc2626">✕ ${counts.incorrect} ${lg === 'en' ? 'needs fix' : lg === 'zh' ? '需修正' : 'cần sửa'}</span>
+                ${fc.checkedAt ? `<span class="cml-hint" style="margin-left:auto">${esc(fc.checkedAt)}</span>` : ''}
+              </div>
+              <div class="cmp-fc-list">
+                ${fc.results.map((r, i) => {
+                  const sm = fcStatusMeta(r.status);
+                  const canEdit = !r.isCustom && (r.status === 'incorrect' || r.status === 'outdated') && r.suggestedText;
+                  return `
+                    <div class="cmp-fc-card ${sm.card}">
+                      <div class="cmp-fc-top">
+                        <span class="cmp-fc-title">${esc(r.origText)}</span>
+                        <span class="cmp-fc-status ${sm.cls}">${sm.glyph} ${esc(sm.lbl)}</span>
+                      </div>
+                      ${r.explanation ? `<p class="cmp-fc-exp">${esc(r.explanation)}</p>` : ''}
+                      ${r.suggestedText ? `
+                        <div class="cmp-fc-fix">
+                          <span><b>${lg === 'en' ? 'Suggested:' : lg === 'zh' ? '建议改为：' : 'Gợi ý chỉnh:'}</b> ${esc(r.suggestedText)}</span>
+                          ${canEdit ? `
+                            <button type="button" class="cml-btn pri" data-fc-apply="${i}" ${r.applied ? 'disabled' : ''} style="height:30px;padding:0 12px">
+                              ${r.applied ? (lg === 'en' ? '✓ Applied' : lg === 'zh' ? '✓ 已应用' : '✓ Đã cập nhật') : (r.status === 'outdated' ? (lg === 'en' ? 'Update' : lg === 'zh' ? '更新' : 'Cập nhật') : (lg === 'en' ? 'Apply fix' : lg === 'zh' ? '应用修正' : 'Áp dụng sửa'))}
+                            </button>
+                          ` : ''}
+                        </div>
+                      ` : ''}
+                      ${r.freshIdeas && r.freshIdeas.length ? `
+                        <div class="cmp-fc-ideas">
+                          <span class="cml-hint" style="font-weight:700">${lg === 'en' ? 'Fresh suggestions:' : lg === 'zh' ? '新思路建议：' : 'Gợi ý mới đáng thêm:'}</span>
+                          ${r.freshIdeas.map((idea, j) => `
+                            <div class="cmp-fc-idea">
+                              <span>→ ${esc(idea)}</span>
+                              <button type="button" class="cml-btn" data-fc-addidea="${i}|${j}" ${r.addedIdeas && r.addedIdeas[j] ? 'disabled' : ''} style="height:28px;padding:0 10px">
+                                ${r.addedIdeas && r.addedIdeas[j] ? (lg === 'en' ? '✓ Added' : lg === 'zh' ? '✓ 已添加' : '✓ Đã thêm') : (lg === 'en' ? '+ Add branch' : lg === 'zh' ? '+ 添加分支' : '+ Thêm nhánh con')}
+                              </button>
+                            </div>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              ${fc.sources.length ? `
+                <div class="cmp-fc-sources">
+                  <span style="color:var(--mute,#64748b);font-weight:600">${lg === 'en' ? 'Sources:' : lg === 'zh' ? '参考来源：' : 'Nguồn đối chiếu:'}</span>
+                  ${fc.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title)}</a>`).join('')}
+                </div>
+              ` : ''}
+            ` : (!fc.busy && !fc.error ? `<p class="cml-hint">${lg === 'en' ? 'Choose a scope above (max 15 items per batch) and click Verify now.' : lg === 'zh' ? '选择上方范围（每批最多 15 项），点击「立即核查」。' : 'Chọn phạm vi ở trên (tối đa 15 ô mỗi lượt) rồi bấm “Kiểm chứng ngay”.'}</p>` : '')}
           </div>
         `;
       }
@@ -1372,6 +1823,7 @@
       }
 
       const render = (tab) => {
+        if (tab === 'factcheck') return renderFactCheck();
         if (tab === 'maze') return renderMaze();
         if (tab === 'timetravel') return renderTimeTravel();
         if (tab === 'pomodoro') return renderPomodoro();
@@ -1420,6 +1872,9 @@
         const vcTa = body.querySelector('#cmp-vc-ta');
         if (vcTa) vcTa.oninput = () => { vc.transcript = vcTa.value; };
 
+        const fcTa = body.querySelector('#cmp-fc-ta');
+        if (fcTa) fcTa.oninput = () => { fc.customText = fcTa.value; };
+
         body.querySelectorAll('[data-vc-t]').forEach((el) => {
           el.oninput = () => { vc.preview[Number(el.dataset.vcT)].text = el.value; };
         });
@@ -1432,6 +1887,138 @@
       };
 
       const handleClick = (t, tab) => {
+        // Fact-Check
+        const fcs = t.closest('[data-fc-scope]');
+        if (fcs) {
+          fc.scope = fcs.dataset.fcScope;
+          fc.error = '';
+          ctx.rerender();
+          return true;
+        }
+        if (t.closest('#cmp-fc-run')) {
+          const items = gatherFactCheckItems();
+          if (!items.length) {
+            fc.error = LANG() === 'en' ? 'Enter at least one item to verify.' : LANG() === 'zh' ? '请至少输入一条内容。' : 'Hãy chọn ô hoặc nhập ít nhất 1 dòng cần kiểm chứng.';
+            ctx.rerender();
+            return true;
+          }
+          fc.busy = true;
+          fc.error = '';
+          fc.results = [];
+          fc.sources = [];
+          ctx.rerender();
+          fetch('/api/ai/fact-check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              items: items.map(({ id, text, note, path, previouslyVerifiedCorrect }) => ({
+                id, text, note, path, previouslyVerifiedCorrect,
+              })),
+              lang: LANG(),
+              today: todayIso(),
+            }),
+          })
+            .then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }))
+            .then(({ ok, status, data }) => {
+              fc.busy = false;
+              if (ok && Array.isArray(data.results)) {
+                const byId = new Map(items.map((x) => [x.id, x]));
+                const { all, map: hist } = getMapFcHistory();
+                let dirtyHist = false;
+                fc.checkedAt = data.checkedAt || todayIso();
+                fc.sources = Array.isArray(data.sources)
+                  ? data.sources.map((s) => ({ url: safeHref(s.url), title: String(s.title || '').trim() })).filter((s) => s.url)
+                  : [];
+                fc.results = data.results.map((r) => {
+                  const orig = byId.get(r.id);
+                  if (orig && !orig.isCustom) {
+                    hist[orig.id] = {
+                      status: r.status,
+                      checkedText: orig.text,
+                      checkedAt: fc.checkedAt,
+                    };
+                    dirtyHist = true;
+                  }
+                  return {
+                    ...r,
+                    origText: orig ? orig.text : r.id,
+                    isCustom: orig ? orig.isCustom : true,
+                    applied: false,
+                    addedIdeas: {},
+                  };
+                });
+                if (dirtyHist) saveFcHistory(all);
+              } else if (status === 503) {
+                fc.error = LANG() === 'en'
+                  ? 'Server AI key is not configured yet, so live web fact-checking is unavailable.'
+                  : LANG() === 'zh'
+                    ? '服务器未配置 AI 密钥，暂无法进行联网核查。'
+                    : 'Máy chủ chưa cấu hình khóa AI nên chưa thể kiểm chứng web trực tiếp.';
+              } else {
+                fc.error = data.message || (LANG() === 'en' ? 'Fact-check request failed.' : LANG() === 'zh' ? '核查请求失败。' : 'Không kiểm chứng được lúc này, hãy thử lại.');
+              }
+              ctx.rerender();
+            })
+            .catch(() => {
+              fc.busy = false;
+              fc.error = LANG() === 'en' ? 'Network error calling fact-check.' : LANG() === 'zh' ? '网络错误。' : 'Lỗi mạng khi gọi kiểm chứng.';
+              ctx.rerender();
+            });
+          return true;
+        }
+        const fcApply = t.closest('[data-fc-apply]');
+        if (fcApply) {
+          const idx = Number(fcApply.dataset.fcApply);
+          const item = fc.results[idx];
+          if (item && !item.isCustom && item.suggestedText && typeof find === 'function' && typeof S !== 'undefined' && S && S.root) {
+            const live = find(S.root, item.id);
+            if (live) {
+              if (typeof snap === 'function') snap();
+              live.t = item.suggestedText;
+              if (typeof save === 'function') save();
+              if (typeof render === 'function') render();
+              item.origText = item.suggestedText;
+              item.applied = true;
+              updateNodeMeta(item.id, { touchedAt: Date.now() });
+              const { all, map: hist } = getMapFcHistory();
+              hist[item.id] = { status: 'correct', checkedText: item.suggestedText, checkedAt: todayIso() };
+              saveFcHistory(all);
+              const fresh = collectFullTree(160);
+              tree.list = fresh.list;
+              tree.byId = fresh.byId;
+              syncTreeMeta(tree);
+              ctx.rerender();
+            }
+          }
+          return true;
+        }
+        const fcIdea = t.closest('[data-fc-addidea]');
+        if (fcIdea) {
+          const [ri, ii] = fcIdea.dataset.fcAddidea.split('|').map(Number);
+          const item = fc.results[ri];
+          const idea = item && item.freshIdeas ? item.freshIdeas[ii] : '';
+          if (item && idea && typeof S !== 'undefined' && S && S.root) {
+            const parent = (!item.isCustom && typeof find === 'function' ? find(S.root, item.id) : null)
+              || (typeof find === 'function' && typeof sel !== 'undefined' ? find(S.root, sel) : null)
+              || S.root;
+            if (typeof snap === 'function') snap();
+            parent.c = Array.isArray(parent.c) ? parent.c : [];
+            const node = typeof N === 'function' ? N(idea) : { id: 'n' + Date.now() + Math.floor(Math.random() * 999), t: idea, c: [] };
+            parent.c.push(node);
+            updateNodeMeta(node.id, { createdAt: Date.now(), touchedAt: Date.now(), due: '', energy: 'med' });
+            if (typeof save === 'function') save();
+            if (typeof render === 'function') render();
+            item.addedIdeas = item.addedIdeas || {};
+            item.addedIdeas[ii] = true;
+            const fresh = collectFullTree(160);
+            tree.list = fresh.list;
+            tree.byId = fresh.byId;
+            syncTreeMeta(tree);
+            ctx.rerender();
+          }
+          return true;
+        }
+
         // Maze
         if (t.closest('#cmp-mz-new')) { buildMazeRound(); ctx.rerender(); return true; }
         const dir = t.closest('[data-mz-dir]');
