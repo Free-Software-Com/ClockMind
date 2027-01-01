@@ -1,5 +1,5 @@
-# Update 1.31: AI Web
-- Add AI web features
+# Update 1.4: Lab 
+- Add Labs with tons of features inside.
 # About ClockMind
 - A mind mapping application with a full range of features, completely free.
 - I created this entirely 100% using CGeimini Helium.
