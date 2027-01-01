@@ -161,6 +161,102 @@ app.post('/api/ai/quiz', async (req, res) => {
   }
 });
 
+app.post('/api/ai/voice-branches', async (req, res) => {
+  const ai = getGeminiClient();
+  if (!ai) {
+    return res.status(503).json({
+      error: 'NO_API_KEY',
+      message: 'GEMINI_API_KEY is not configured on the server.',
+    });
+  }
+
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const transcript = String(body.transcript || '').slice(0, 4000).trim();
+    const lang = ['vi', 'en', 'zh'].includes(body.lang) ? body.lang : 'vi';
+    const todayIso = /^\d{4}-\d{2}-\d{2}$/.test(String(body.today || ''))
+      ? String(body.today)
+      : new Date().toISOString().slice(0, 10);
+    const parentTitle = String(body.parentTitle || '').slice(0, 160).trim();
+
+    if (!transcript) {
+      return res.status(400).json({
+        error: 'EMPTY_TRANSCRIPT',
+        message: 'Transcript is empty.',
+      });
+    }
+
+    const langName = lang === 'vi' ? 'Vietnamese' : lang === 'zh' ? 'Simplified Chinese' : 'English';
+    const prompt = [
+      `Today is ${todayIso}.`,
+      parentTitle ? `Selected parent node: "${parentTitle}".` : '',
+      `Language: ${langName}.`,
+      `Extract crisp, actionable child mind-map branches from the spoken note below.`,
+      `For each branch:`,
+      `- text: concise branch title in ${langName} (max 10 words, no bullet prefix).`,
+      `- dueDate: if a relative or explicit date is mentioned (e.g. Friday, tomorrow, next week, "thứ 6", "ngày mai", "15/01"), resolve it to YYYY-MM-DD relative to today (${todayIso}); otherwise empty string "".`,
+      `- energy: classify brain effort as "high" (deep focus/hard thinking/building/writing), "med" (normal tasks/slides/meetings), or "low" (quick/easy/errands/cleanup).`,
+      `- note: optional short extra detail if mentioned, else "".`,
+      ``,
+      `Spoken note:`,
+      transcript,
+    ].filter(Boolean).join('\n');
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input: prompt,
+      system_instruction: `Convert rambling spoken thoughts into structured mind map branches with resolved YYYY-MM-DD deadlines and effort tags. Always write in ${langName}. Return valid JSON matching the schema.`,
+      generation_config: { thinking_level: 'low' },
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            branches: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  text: { type: 'string' },
+                  dueDate: { type: 'string' },
+                  energy: { type: 'string', enum: ['low', 'med', 'high'] },
+                  note: { type: 'string' },
+                },
+                required: ['text', 'energy'],
+              },
+            },
+          },
+          required: ['branches'],
+        },
+      },
+    });
+
+    const raw = (interaction.output_text || '').trim();
+    const parsed = JSON.parse(raw || '{"branches":[]}');
+    const branches = Array.isArray(parsed.branches)
+      ? parsed.branches
+          .map((b) => ({
+            text: String(b.text || '').trim().slice(0, 140),
+            dueDate: /^\d{4}-\d{2}-\d{2}$/.test(String(b.dueDate || '').trim()) ? String(b.dueDate).trim() : '',
+            energy: ['low', 'med', 'high'].includes(b.energy) ? b.energy : 'med',
+            note: String(b.note || '').trim().slice(0, 240),
+          }))
+          .filter((b) => b.text)
+          .slice(0, 16)
+      : [];
+
+    return res.json({ source: 'gemini', branches });
+  } catch (err) {
+    console.error('AI voice-branches error:', err);
+    return res.status(502).json({
+      error: 'AI_ERROR',
+      message: err && err.message ? String(err.message) : 'Gemini request failed.',
+    });
+  }
+});
+
 app.use(express.static(__dirname, {
   extensions: ['html'],
   index: 'index.html',

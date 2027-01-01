@@ -1,0 +1,1764 @@
+/* ClockMind Lab Pro Extensions:
+ * - Quiz Maze Challenge (maze)
+ * - Time-Travel Slider (timetravel)
+ * - Pomodoro Node Focus Spotlight (pomodoro)
+ * - Auto-Layout by Urgency Radar (urgency)
+ * - Node Decay / Dust Manager (decay)
+ * - Voice-to-Branch (voice) — Web Speech API + /api/ai/voice-branches + local parser
+ * - Energy Level Filter (energy)
+ */
+(function () {
+  'use strict';
+
+  const C = (window.CMX = window.CMX || {});
+  const LANG = () => (window.__LANG || 'vi');
+  const META_KEY = 'cml-node-meta-v1';
+  const BEST_KEY = 'cml-lab-best-v1';
+  const DAY_MS = 86400000;
+
+  const esc = (s) =>
+    String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const shuffle = (arr) => {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+
+  function todayIso() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function addDaysIso(n) {
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function diffDaysFromToday(iso) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return null;
+    const t = new Date(todayIso() + 'T12:00:00').getTime();
+    const d = new Date(iso + 'T12:00:00').getTime();
+    return Math.round((d - t) / DAY_MS);
+  }
+
+  function mapKey() {
+    try {
+      return String((typeof S !== 'undefined' && S && (S.id || (S.root && S.root.t))) || 'default');
+    } catch (_e) {
+      return 'default';
+    }
+  }
+
+  // ---- Persistent Node Metadata (createdAt, touchedAt, due, energy) ----
+  function loadAllMeta() {
+    try {
+      return JSON.parse(localStorage.getItem(META_KEY) || '{}') || {};
+    } catch (_e) {
+      return {};
+    }
+  }
+  function saveAllMeta(all) {
+    try {
+      localStorage.setItem(META_KEY, JSON.stringify(all));
+    } catch (_e) {}
+  }
+  function getMapMeta(mk) {
+    const all = loadAllMeta();
+    const k = mk || mapKey();
+    if (!all[k]) all[k] = {};
+    return { all, map: all[k] };
+  }
+  function syncTreeMeta(tree) {
+    const { all, map } = getMapMeta();
+    const now = Date.now();
+    let dirty = false;
+    tree.list.forEach((n, idx) => {
+      if (!map[n.id]) {
+        // Stagger initial createdAt slightly so Time-Travel immediately feels organic
+        map[n.id] = {
+          createdAt: now - (tree.list.length - idx) * 60000,
+          touchedAt: now,
+          due: n.due || '',
+          energy: '',
+        };
+        dirty = true;
+      } else if (n.due && map[n.id].due !== n.due) {
+        map[n.id].due = n.due;
+        dirty = true;
+      }
+    });
+    if (dirty) saveAllMeta(all);
+    return map;
+  }
+  function updateNodeMeta(nodeId, patch) {
+    const { all, map } = getMapMeta();
+    const now = Date.now();
+    if (!map[nodeId]) map[nodeId] = { createdAt: now, touchedAt: now, due: '', energy: '' };
+    Object.assign(map[nodeId], patch);
+    saveAllMeta(all);
+    // Also mirror due date onto live S.root node when present
+    if ('due' in patch && typeof find === 'function' && typeof S !== 'undefined' && S && S.root) {
+      const live = find(S.root, nodeId);
+      if (live) {
+        if (patch.due) live.due = patch.due;
+        else delete live.due;
+        if (typeof save === 'function') save();
+      }
+    }
+  }
+
+  function loadBest() {
+    try { return JSON.parse(localStorage.getItem(BEST_KEY) || '{}') || {}; } catch (_e) { return {}; }
+  }
+  function saveBest(k, v) {
+    const b = loadBest();
+    b[k] = v;
+    try { localStorage.setItem(BEST_KEY, JSON.stringify(b)); } catch (_e) {}
+  }
+
+  // Gentle synthesized game audio (Web Audio API)
+  function playTone(freq, dur = 0.09, type = 'sine', vol = 0.05) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.value = vol;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+      osc.stop(ctx.currentTime + dur);
+      setTimeout(() => { try { ctx.close(); } catch (_e) {} }, Math.ceil(dur * 1000) + 60);
+    } catch (_e) {}
+  }
+
+  // Live canvas state flags
+  const LIVE = {
+    focusNodeId: null,
+    focusEndAt: 0,
+    focusPausedLeft: 0,
+    focusPaused: false,
+    focusTimer: null,
+    energyFilter: 'all', // 'all' | 'low' | 'med' | 'high'
+    decayOn: false,
+    decayDays: 7,
+    ttActive: false,
+    ttMode: 'growth', // 'growth' | 'deadline'
+    ttStep: 0,
+    ttTimer: null,
+  };
+
+  function collectFullTree(maxNodes = 160) {
+    const root = typeof S !== 'undefined' && S && S.root ? S.root : null;
+    if (!root) return { list: [], byId: {}, maxDepth: 0 };
+    const list = [];
+    const byId = {};
+    let maxDepth = 0;
+    const walk = (node, parent, depth, path) => {
+      if (!node || list.length >= maxNodes) return;
+      const title = String(node.t || '').replace(/\s+/g, ' ').trim() || '(…)';
+      const curPath = path.concat(title);
+      const item = {
+        id: String(node.id),
+        title,
+        note: String(node.note || '').replace(/\s+/g, ' ').trim(),
+        due: /^\d{4}-\d{2}-\d{2}$/.test(String(node.due || '')) ? String(node.due) : '',
+        parentId: parent ? parent.id : null,
+        depth,
+        childrenIds: [],
+        path: curPath,
+      };
+      list.push(item);
+      byId[item.id] = item;
+      if (parent) parent.childrenIds.push(item.id);
+      if (depth > maxDepth) maxDepth = depth;
+      (Array.isArray(node.c) ? node.c : []).forEach((k) => walk(k, item, depth + 1, curPath));
+    };
+    walk(root, null, 0, []);
+    return { list, byId, maxDepth };
+  }
+
+  function injectProStyles() {
+    if (document.getElementById('cml-pro-styles')) return;
+    const st = document.createElement('style');
+    st.id = 'cml-pro-styles';
+    st.textContent = `
+      /* ===== LIVE CANVAS EFFECTS (Pomodoro, Energy, Decay, Time-Travel) ===== */
+      #g .cml-dim { opacity: 0.14 !important; filter: grayscale(0.85) blur(1.4px); transition: opacity 220ms ease, filter 220ms ease; }
+      #g .cml-focus-hi { filter: drop-shadow(0 0 12px color-mix(in srgb, var(--acc, #2563eb) 55%, transparent)); opacity: 1 !important; }
+      #g .cml-dusty { opacity: 0.42 !important; filter: sepia(0.75) contrast(0.88) brightness(0.92); transition: opacity 240ms ease, filter 240ms ease; }
+      #g .cml-dusty rect, #g .cml-dusty .nd { stroke-dasharray: 4 3; }
+      #g .cml-tt-hide { opacity: 0.06 !important; transform: scale(0.92); transition: opacity 180ms ease, transform 180ms ease; }
+
+      #cml-focus-bar {
+        position: fixed;
+        top: 66px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 99930;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 14px;
+        border-radius: 14px;
+        background: var(--panel-solid, #fff);
+        color: var(--ink, #0f172a);
+        border: 1px solid var(--line, rgba(15,23,42,.16));
+        box-shadow: 0 16px 40px rgba(2,6,23,.28);
+        font-size: 13px;
+        flex-wrap: wrap;
+        max-width: 94vw;
+      }
+      #cml-focus-bar b { font-variant-numeric: tabular-nums; font-size: 16px; color: var(--acc, #2563eb); }
+      #cml-focus-node-badge {
+        position: fixed;
+        z-index: 99925;
+        pointer-events: none;
+        padding: 3px 9px;
+        border-radius: 99px;
+        background: var(--acc, #2563eb);
+        color: #fff;
+        font-size: 12px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        box-shadow: 0 6px 18px color-mix(in srgb, var(--acc, #2563eb) 42%, transparent);
+        white-space: nowrap;
+      }
+      #cml-tt-live {
+        position: fixed;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 99930;
+        width: min(740px, 94vw);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-radius: 14px;
+        background: var(--panel-solid, #fff);
+        color: var(--ink, #0f172a);
+        border: 1px solid var(--line, rgba(15,23,42,.16));
+        box-shadow: 0 18px 46px rgba(2,6,23,.28);
+        font-size: 12.5px;
+      }
+      #cml-tt-live input[type="range"] { flex: 1; accent-color: var(--acc, #2563eb); }
+      #cml-energy-live {
+        position: fixed;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 99928;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-radius: 12px;
+        background: var(--panel-solid, #fff);
+        color: var(--ink, #0f172a);
+        border: 1px solid var(--line, rgba(15,23,42,.16));
+        box-shadow: 0 12px 32px rgba(2,6,23,.22);
+        font-size: 12.5px;
+      }
+
+      /* ===== MAZE GAME ===== */
+      .cmp-maze-grid {
+        display: grid;
+        gap: 3px;
+        background: var(--line, #cbd5e1);
+        padding: 4px;
+        border-radius: 12px;
+        max-width: 100%;
+      }
+      .cmp-cell {
+        width: 42px;
+        height: 42px;
+        border-radius: 6px;
+        display: grid;
+        place-items: center;
+        font-size: 15px;
+        font-weight: 700;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+        user-select: none;
+        transition: transform 120ms ease, background 150ms ease;
+      }
+      .cmp-cell.wall { background: color-mix(in srgb, var(--ink, #0f172a) 78%, var(--soft, #e2e8f0)); cursor: default; }
+      .cmp-cell.floor { background: var(--panel-solid, #fff); color: var(--ink, #0f172a); }
+      .cmp-cell.gate { background: #fef3c7; color: #92400e; }
+      .cmp-cell.gate.open { background: #d1fae5; color: #065f46; }
+      .cmp-cell.goal { background: #dbeafe; color: #1d4ed8; }
+      .cmp-cell.player { background: var(--acc, #2563eb); color: #fff; transform: scale(1.06); }
+      .cmp-dpad {
+        display: grid;
+        grid-template-columns: repeat(3, 44px);
+        gap: 4px;
+        justify-content: center;
+      }
+      .cmp-dpad button {
+        height: 40px;
+        border-radius: 9px;
+        border: 1px solid var(--line, rgba(15,23,42,.18));
+        background: var(--soft, #f1f5f9);
+        color: var(--ink, #0f172a);
+        font-size: 16px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .cmp-dpad button:hover { border-color: var(--acc, #2563eb); color: var(--acc, #2563eb); }
+
+      /* ===== TIME-TRAVEL BOTTOM BAR ===== */
+      .cmp-tt-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+      .cmp-tt-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 18px;
+        border-top: 1px solid var(--line, rgba(15,23,42,.12));
+        background: var(--panel-solid, #fff);
+        flex-wrap: wrap;
+        flex: none;
+      }
+      .cmp-tt-bar input[type="range"] { flex: 1; min-width: 160px; accent-color: var(--acc, #2563eb); }
+
+      /* ===== DECAY / DUST CARDS ===== */
+      .cmp-dust-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+        gap: 12px;
+      }
+      .cmp-dust-card {
+        position: relative;
+        overflow: hidden;
+        padding: 14px;
+        border-radius: 13px;
+        border: 1px dashed rgba(120, 96, 68, 0.45);
+        background:
+          radial-gradient(rgba(120, 96, 68, 0.16) 1px, transparent 1.5px),
+          radial-gradient(rgba(120, 96, 68, 0.12) 1.5px, transparent 2px),
+          color-mix(in srgb, var(--soft, #f1f5f9) 82%, #d6cbb8);
+        background-size: 16px 16px, 28px 28px, 100% 100%;
+        background-position: 0 0, 8px 10px, 0 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .cmp-dust-card.fresh {
+        border-style: solid;
+        border-color: var(--line, rgba(15,23,42,.12));
+        background: var(--soft, #f1f5f9);
+      }
+      .cmp-dust-card b { font-size: 13.5px; color: var(--ink, #0f172a); }
+      .cmp-dust-card small { font-size: 12px; color: var(--mute, #64748b); }
+      .cmp-crack {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.25;
+      }
+
+      /* ===== ENERGY & VOICE LISTS ===== */
+      .cmp-list { display: flex; flex-direction: column; }
+      .cmp-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 0;
+        border-bottom: 1px solid color-mix(in srgb, var(--line, #e2e8f0) 68%, transparent);
+        flex-wrap: wrap;
+      }
+      .cmp-row:last-child { border-bottom: 0; }
+      .cmp-mic-btn {
+        height: 46px;
+        padding: 0 22px;
+        border-radius: 12px;
+        border: 1px solid var(--acc, #2563eb);
+        background: var(--acc, #2563eb);
+        color: #fff;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: transform 140ms ease, filter 140ms ease;
+      }
+      .cmp-mic-btn.rec {
+        background: #dc2626;
+        border-color: #dc2626;
+        transform: scale(1.02);
+      }
+      .cmp-preview-row {
+        display: grid;
+        grid-template-columns: minmax(160px, 1fr) 142px 124px auto;
+        gap: 8px;
+        align-items: center;
+        padding: 8px 0;
+        border-bottom: 1px solid color-mix(in srgb, var(--line, #e2e8f0) 65%, transparent);
+      }
+      .cmp-ta {
+        width: 100%;
+        min-height: 110px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1px solid var(--line, rgba(15,23,42,.16));
+        background: var(--soft, #f1f5f9);
+        color: var(--ink, #0f172a);
+        font: 13.5px/1.55 inherit;
+        resize: vertical;
+        box-sizing: border-box;
+      }
+      @media (max-width: 720px) {
+        .cmp-cell { width: 30px; height: 30px; font-size: 12px; }
+        .cmp-preview-row { grid-template-columns: 1fr 1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #g .cml-dim, #g .cml-dusty, #g .cml-tt-hide, .cmp-cell { transition: none !important; }
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  // ---- Apply live canvas visual states cleanly via window.cmSync ----
+  function applyLiveCanvasEffects() {
+    const g = document.getElementById('g');
+    if (!g) return;
+    const tree = collectFullTree(200);
+    const meta = syncTreeMeta(tree);
+    const nodes = g.querySelectorAll('[data-id]');
+
+    nodes.forEach((el) => {
+      const id = el.getAttribute('data-id');
+      el.classList.remove('cml-dim', 'cml-focus-hi', 'cml-dusty', 'cml-tt-hide');
+      if (!id) return;
+
+      // 1. Pomodoro Focus spotlight (keep selected node + its subtree crisp)
+      if (LIVE.focusNodeId) {
+        const focusedIds = new Set();
+        const stack = [LIVE.focusNodeId];
+        while (stack.length) {
+          const cid = stack.pop();
+          if (focusedIds.has(cid)) continue;
+          focusedIds.add(cid);
+          (tree.byId[cid]?.childrenIds || []).forEach((k) => stack.push(k));
+        }
+        if (focusedIds.has(id)) el.classList.add('cml-focus-hi');
+        else el.classList.add('cml-dim');
+      }
+
+      // 2. Energy Level Filter
+      if (LIVE.energyFilter !== 'all' && !LIVE.focusNodeId) {
+        const tag = (meta[id] && meta[id].energy) || 'med';
+        const rank = { low: 1, med: 2, high: 3 };
+        if (rank[tag] > rank[LIVE.energyFilter]) el.classList.add('cml-dim');
+      }
+
+      // 3. Node Decay / Dust
+      if (LIVE.decayOn) {
+        const touched = (meta[id] && meta[id].touchedAt) || Date.now();
+        const ageDays = (Date.now() - touched) / DAY_MS;
+        if (ageDays >= LIVE.decayDays) el.classList.add('cml-dusty');
+      }
+
+      // 4. Time-Travel Live Hide
+      if (LIVE.ttActive) {
+        if (LIVE.ttMode === 'growth') {
+          const ordered = tree.list.slice().sort((a, b) => (meta[a.id]?.createdAt || 0) - (meta[b.id]?.createdAt || 0));
+          const allowed = new Set(ordered.slice(0, Math.max(1, LIVE.ttStep)).map((x) => x.id));
+          if (!allowed.has(id)) el.classList.add('cml-tt-hide');
+        }
+      }
+    });
+  }
+
+  function positionFocusBadge() {
+    const badge = document.getElementById('cml-focus-node-badge');
+    if (!badge || !LIVE.focusNodeId) return;
+    const nodeEl = document.querySelector(`#g [data-id="${CSS.escape(LIVE.focusNodeId)}"]`);
+    if (!nodeEl) { badge.style.display = 'none'; return; }
+    const rect = nodeEl.getBoundingClientRect();
+    if (rect.width === 0 || rect.bottom < 0 || rect.top > window.innerHeight) {
+      badge.style.display = 'none';
+      return;
+    }
+    badge.style.display = 'block';
+    badge.style.left = Math.max(12, Math.min(window.innerWidth - 96, rect.left + rect.width / 2 - 34)) + 'px';
+    badge.style.top = Math.max(10, rect.top - 28) + 'px';
+  }
+
+  function fmtMMSS(sec) {
+    const s = Math.max(0, Math.ceil(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  function stopPomodoro() {
+    if (LIVE.focusTimer) { clearInterval(LIVE.focusTimer); LIVE.focusTimer = null; }
+    LIVE.focusNodeId = null;
+    LIVE.focusPaused = false;
+    document.getElementById('cml-focus-bar')?.remove();
+    document.getElementById('cml-focus-node-badge')?.remove();
+    applyLiveCanvasEffects();
+  }
+
+  function startPomodoroOnCanvas(nodeId, title, minutes) {
+    stopPomodoro();
+    injectProStyles();
+    LIVE.focusNodeId = nodeId;
+    LIVE.focusPaused = false;
+    LIVE.focusEndAt = Date.now() + minutes * 60000;
+    LIVE.focusPausedLeft = minutes * 60;
+
+    const bar = document.createElement('div');
+    bar.id = 'cml-focus-bar';
+    bar.innerHTML = `
+      <span style="font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(title)}</span>
+      <b id="cml-fc-clock">${fmtMMSS(minutes * 60)}</b>
+      <button type="button" class="cml-btn" id="cml-fc-pause">${LANG() === 'en' ? 'Pause' : LANG() === 'zh' ? '暂停' : 'Tạm dừng'}</button>
+      <button type="button" class="cml-btn" id="cml-fc-plus">+5m</button>
+      <button type="button" class="cml-btn pri" id="cml-fc-done">${LANG() === 'en' ? 'Done' : LANG() === 'zh' ? '完成' : 'Xong'}</button>
+      <button type="button" class="cml-btn ghost" id="cml-fc-stop">✕</button>
+    `;
+    document.body.appendChild(bar);
+
+    const badge = document.createElement('div');
+    badge.id = 'cml-focus-node-badge';
+    badge.textContent = fmtMMSS(minutes * 60);
+    document.body.appendChild(badge);
+
+    const tick = () => {
+      if (!LIVE.focusNodeId) return;
+      const leftSec = LIVE.focusPaused
+        ? LIVE.focusPausedLeft
+        : Math.max(0, (LIVE.focusEndAt - Date.now()) / 1000);
+      const txt = fmtMMSS(leftSec);
+      const cl = bar.querySelector('#cml-fc-clock');
+      if (cl) cl.textContent = txt;
+      badge.textContent = txt;
+      positionFocusBadge();
+      if (leftSec <= 0 && !LIVE.focusPaused) {
+        playTone(660, 0.25, 'triangle', 0.08);
+        setTimeout(() => playTone(880, 0.35, 'triangle', 0.08), 220);
+        updateNodeMeta(nodeId, { touchedAt: Date.now() });
+        stopPomodoro();
+      }
+    };
+
+    bar.onclick = (e) => {
+      if (e.target.closest('#cml-fc-stop')) { stopPomodoro(); return; }
+      if (e.target.closest('#cml-fc-pause')) {
+        if (LIVE.focusPaused) {
+          LIVE.focusPaused = false;
+          LIVE.focusEndAt = Date.now() + LIVE.focusPausedLeft * 1000;
+          e.target.textContent = LANG() === 'en' ? 'Pause' : LANG() === 'zh' ? '暂停' : 'Tạm dừng';
+        } else {
+          LIVE.focusPausedLeft = Math.max(0, (LIVE.focusEndAt - Date.now()) / 1000);
+          LIVE.focusPaused = true;
+          e.target.textContent = LANG() === 'en' ? 'Resume' : LANG() === 'zh' ? '继续' : 'Tiếp tục';
+        }
+        return;
+      }
+      if (e.target.closest('#cml-fc-plus')) {
+        if (LIVE.focusPaused) LIVE.focusPausedLeft += 300;
+        else LIVE.focusEndAt += 300000;
+        tick();
+        return;
+      }
+      if (e.target.closest('#cml-fc-done')) {
+        updateNodeMeta(nodeId, { touchedAt: Date.now() });
+        if (typeof find === 'function' && typeof S !== 'undefined' && S && S.root) {
+          const live = find(S.root, nodeId);
+          if (live && live.chk) { live.done = true; if (typeof save === 'function') save(); if (typeof render === 'function') render(); }
+        }
+        playTone(784, 0.18, 'triangle', 0.07);
+        stopPomodoro();
+      }
+    };
+
+    LIVE.focusTimer = setInterval(tick, 400);
+    applyLiveCanvasEffects();
+    tick();
+  }
+
+  function showLiveEnergyBar() {
+    let el = document.getElementById('cml-energy-live');
+    if (LIVE.energyFilter === 'all') { el?.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'cml-energy-live';
+      document.body.appendChild(el);
+    }
+    const labels = {
+      low: LANG() === 'en' ? 'Low energy filter active' : LANG() === 'zh' ? '低电量筛选已开启' : 'Đang lọc: Pin yếu (Nhẹ nhàng)',
+      med: LANG() === 'en' ? 'Medium energy filter active' : LANG() === 'zh' ? '中等精力筛选已开启' : 'Đang lọc: Pin vừa',
+      high: LANG() === 'en' ? 'High energy filter active' : LANG() === 'zh' ? '高专注筛选已开启' : 'Đang lọc: Full pin (Sâu)',
+    };
+    el.innerHTML = `<span>${esc(labels[LIVE.energyFilter])}</span><button type="button" class="cml-btn" id="cml-en-clear" style="height:28px;padding:0 10px">${LANG() === 'en' ? 'Clear' : LANG() === 'zh' ? '清除' : 'Hiện tất cả'}</button>`;
+    el.querySelector('#cml-en-clear').onclick = () => {
+      LIVE.energyFilter = 'all';
+      showLiveEnergyBar();
+      applyLiveCanvasEffects();
+    };
+  }
+
+  function startLiveTimeTravel() {
+    stopLiveTimeTravel();
+    const tree = collectFullTree(200);
+    if (!tree.list.length) return;
+    LIVE.ttActive = true;
+    LIVE.ttMode = 'growth';
+    LIVE.ttStep = 1;
+    const bar = document.createElement('div');
+    bar.id = 'cml-tt-live';
+    bar.innerHTML = `
+      <button type="button" class="cml-btn pri" id="cml-ttl-play" style="height:32px;padding:0 12px">▶</button>
+      <input type="range" id="cml-ttl-r" min="1" max="${tree.list.length}" value="1">
+      <span class="cml-num" id="cml-ttl-lbl">1 / ${tree.list.length}</span>
+      <button type="button" class="cml-btn ghost" id="cml-ttl-x" style="height:32px;padding:0 10px">✕</button>
+    `;
+    document.body.appendChild(bar);
+    const rng = bar.querySelector('#cml-ttl-r');
+    const lbl = bar.querySelector('#cml-ttl-lbl');
+    const playBtn = bar.querySelector('#cml-ttl-play');
+    const sync = () => {
+      rng.value = String(LIVE.ttStep);
+      lbl.textContent = `${LIVE.ttStep} / ${tree.list.length}`;
+      applyLiveCanvasEffects();
+    };
+    rng.oninput = () => { LIVE.ttStep = Number(rng.value); sync(); };
+    playBtn.onclick = () => {
+      if (LIVE.ttTimer) { clearInterval(LIVE.ttTimer); LIVE.ttTimer = null; playBtn.textContent = '▶'; return; }
+      if (LIVE.ttStep >= tree.list.length) LIVE.ttStep = 1;
+      playBtn.textContent = '❚❚';
+      LIVE.ttTimer = setInterval(() => {
+        if (LIVE.ttStep >= tree.list.length) {
+          clearInterval(LIVE.ttTimer);
+          LIVE.ttTimer = null;
+          playBtn.textContent = '▶';
+          return;
+        }
+        LIVE.ttStep += 1;
+        sync();
+      }, 360);
+    };
+    bar.querySelector('#cml-ttl-x').onclick = stopLiveTimeTravel;
+    sync();
+  }
+
+  function stopLiveTimeTravel() {
+    if (LIVE.ttTimer) { clearInterval(LIVE.ttTimer); LIVE.ttTimer = null; }
+    LIVE.ttActive = false;
+    document.getElementById('cml-tt-live')?.remove();
+    applyLiveCanvasEffects();
+  }
+
+  // ---- Vietnamese / English local voice parser (transparent non-AI fallback) ----
+  function resolveLocalDate(clause) {
+    const low = clause.toLowerCase();
+    if (/(hôm nay|hom nay|today|今天)/.test(low)) return addDaysIso(0);
+    if (/(ngày mai|ngay mai|tomorrow|明天)/.test(low)) return addDaysIso(1);
+    if (/(ngày kia|ngay kia|mốt|day after tomorrow|后天)/.test(low)) return addDaysIso(2);
+    if (/(tuần sau|tuan sau|next week|下周)/.test(low)) return addDaysIso(7);
+    if (/(cuối tháng|cuoi thang|end of month|月底)/.test(low)) {
+      const d = new Date();
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+      return `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`;
+    }
+    const dmy = low.match(/(\d{1,2})[\/\-](\d{1,2})/);
+    if (dmy) {
+      const day = Number(dmy[1]);
+      const mon = Number(dmy[2]);
+      if (day >= 1 && day <= 31 && mon >= 1 && mon <= 12) {
+        const d = new Date();
+        const year = mon < d.getMonth() + 1 ? d.getFullYear() + 1 : d.getFullYear();
+        return `${year}-${String(mon).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      }
+    }
+    // Weekday mapping (JS: 0=Sun, 1=Mon ... 6=Sat)
+    const wdMap = [
+      [/(thứ\s*2|thu\s*2|thứ hai|monday|周一)/, 1],
+      [/(thứ\s*3|thu\s*3|thứ ba|tuesday|周二)/, 2],
+      [/(thứ\s*4|thu\s*4|thứ tư|wednesday|周三)/, 3],
+      [/(thứ\s*5|thu\s*5|thứ năm|thursday|周四)/, 4],
+      [/(thứ\s*6|thu\s*6|thứ sáu|friday|周五)/, 5],
+      [/(thứ\s*7|thu\s*7|thứ bảy|saturday|周六)/, 6],
+      [/(chủ nhật|chu nhat|sunday|周日)/, 0],
+    ];
+    for (const [re, target] of wdMap) {
+      if (re.test(low)) {
+        const now = new Date().getDay();
+        let delta = (target - now + 7) % 7;
+        if (delta === 0) delta = 7;
+        return addDaysIso(delta);
+      }
+    }
+    return '';
+  }
+
+  function guessEnergy(clause) {
+    const low = clause.toLowerCase();
+    if (/(code|lập trình|báo cáo|nghiên cứu|phân tích|thiết kế|ôn thi|học sâu|viết bài|deep|design|build|exam|study)/.test(low)) return 'high';
+    if (/(mua|gọi|nhắn|dọn|sắp xếp|kiểm tra|gửi mail|in|photo|clean|email|call|check|quick)/.test(low)) return 'low';
+    return 'med';
+  }
+
+  function localParseVoice(transcript) {
+    const parts = String(transcript || '')
+      .split(/(?:[\n;.!?]+|\b(?:sau đó|tiếp theo|rồi thì|rồi|với lại|ngoài ra|then|also|and then)\b|,\s+)/i)
+      .map((s) => s.replace(/^(?:và|cần|phải|nhớ|mình|tôi|ta|hãy|and|need to|remember to)\s+/i, '').trim())
+      .filter((s) => s.length >= 2);
+    const out = parts.slice(0, 14).map((p) => ({
+      text: p.slice(0, 120),
+      dueDate: resolveLocalDate(p),
+      energy: guessEnergy(p),
+      note: '',
+    }));
+    return out;
+  }
+
+  // ---- Solvable Grid Maze Generator (Recursive Backtracking) ----
+  function generateMaze(cols, rows) {
+    // Ensure odd dimensions
+    const W = cols % 2 === 0 ? cols + 1 : cols;
+    const H = rows % 2 === 0 ? rows + 1 : rows;
+    const grid = Array.from({ length: H }, () => Array(W).fill(1)); // 1 = wall, 0 = floor
+    const dirs = [[0, -2], [2, 0], [0, 2], [-2, 0]];
+    const carve = (x, y) => {
+      grid[y][x] = 0;
+      shuffle(dirs).forEach(([dx, dy]) => {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx > 0 && nx < W - 1 && ny > 0 && ny < H - 1 && grid[ny][nx] === 1) {
+          grid[y + dy / 2][x + dx / 2] = 0;
+          carve(nx, ny);
+        }
+      });
+    };
+    carve(1, 1);
+
+    // Find BFS shortest path from (1,1) to (W-2,H-2)
+    const start = { x: 1, y: 1 };
+    const goal = { x: W - 2, y: H - 2 };
+    const q = [{ x: start.x, y: start.y, path: [] }];
+    const seen = new Set([`1,1`]);
+    let solution = [];
+    while (q.length) {
+      const cur = q.shift();
+      if (cur.x === goal.x && cur.y === goal.y) { solution = cur.path; break; }
+      for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        const key = `${nx},${ny}`;
+        if (nx >= 0 && nx < W && ny >= 0 && ny < H && grid[ny][nx] === 0 && !seen.has(key)) {
+          seen.add(key);
+          q.push({ x: nx, y: ny, path: cur.path.concat({ x: nx, y: ny }) });
+        }
+      }
+    }
+    return { W, H, grid, start, goal, solution };
+  }
+
+  // ---- Build Quiz Questions from live mind map ----
+  function buildRiddles(tree) {
+    const titles = Array.from(new Set(tree.list.map((n) => n.title)));
+    const qs = [];
+    const dist = (ans, pool) => shuffle(pool.filter((t) => t !== ans)).slice(0, 3);
+    tree.list.forEach((n) => {
+      if (n.parentId && tree.byId[n.parentId]) {
+        const p = tree.byId[n.parentId];
+        const kidTitles = new Set(p.childrenIds.map((id) => tree.byId[id]?.title));
+        const d1 = dist(n.title, titles.filter((t) => !kidTitles.has(t) && t !== p.title));
+        if (d1.length >= 2) {
+          qs.push({
+            q: LANG() === 'en' ? `Which is a child of “${p.title}”?` : LANG() === 'zh' ? `哪项属于「${p.title}」的子分支？` : `Mục nào là nhánh con của “${p.title}”?`,
+            a: n.title,
+            opts: shuffle([n.title, ...d1]),
+          });
+        }
+        const d2 = dist(p.title, titles.filter((t) => t !== n.title));
+        if (d2.length >= 2) {
+          qs.push({
+            q: LANG() === 'en' ? `Which branch contains “${n.title}”?` : LANG() === 'zh' ? `「${n.title}」位于哪个分支下？` : `“${n.title}” nằm trong nhánh nào?`,
+            a: p.title,
+            opts: shuffle([p.title, ...d2]),
+          });
+        }
+      }
+      if (n.note && n.note.length >= 4) {
+        const d3 = dist(n.title, titles);
+        if (d3.length >= 2) {
+          qs.push({
+            q: LANG() === 'en' ? `Matches note: “${n.note.slice(0, 68)}”` : LANG() === 'zh' ? `哪项对应备注：「${n.note.slice(0, 50)}」` : `Ô nào khớp ghi chú: “${n.note.slice(0, 68)}”?`,
+            a: n.title,
+            opts: shuffle([n.title, ...d3]),
+          });
+        }
+      }
+    });
+    return shuffle(qs);
+  }
+
+  // ---- Tab Definitions Exported to cm-lab.js ----
+  C.labPro = {
+    getTabs() {
+      const lg = LANG();
+      if (lg === 'en') return {
+        maze: 'Quiz Maze',
+        timetravel: 'Time-Travel',
+        pomodoro: 'Focus Timer',
+        urgency: 'Urgency Map',
+        decay: 'Decay & Dust',
+        voice: 'Voice → Branch',
+        energy: 'Energy Filter',
+      };
+      if (lg === 'zh') return {
+        maze: '知识迷宫',
+        timetravel: '时间轴',
+        pomodoro: '番茄专注',
+        urgency: '紧急雷达',
+        decay: '积灰清理',
+        voice: '语音建分支',
+        energy: '精力筛选',
+      };
+      return {
+        maze: 'Mê cung đố',
+        timetravel: 'Dòng thời gian',
+        pomodoro: 'Tập trung',
+        urgency: 'Độ gấp',
+        decay: 'Héo úa / Bụi',
+        voice: 'Giọng nói',
+        energy: 'Pin não',
+      };
+    },
+
+    createSession(tree, ctx) {
+      injectProStyles();
+      const meta = syncTreeMeta(tree);
+      const riddles = buildRiddles(tree);
+
+      // 1. Maze state
+      const mz = {
+        size: 'med',
+        data: null,
+        player: { x: 1, y: 1 },
+        gates: {}, // 'x,y' -> { riddle, open }
+        activeGate: null,
+        shields: 3,
+        moves: 0,
+        score: 0,
+        startedAt: 0,
+        elapsed: 0,
+        state: 'PLAYING', // PLAYING | VICTORY | GAME_OVER
+        feedback: '',
+      };
+      const buildMazeRound = () => {
+        const dims = mz.size === 'easy' ? [9, 7] : mz.size === 'hard' ? [13, 9] : [11, 9];
+        const m = generateMaze(dims[0], dims[1]);
+        mz.data = m;
+        mz.player = { x: m.start.x, y: m.start.y };
+        mz.gates = {};
+        const gateCount = Math.min(mz.size === 'easy' ? 3 : mz.size === 'hard' ? 6 : 4, Math.max(1, riddles.length), Math.max(1, m.solution.length - 2));
+        const pool = m.solution.slice(1, m.solution.length - 1);
+        for (let i = 0; i < gateCount; i++) {
+          const idx = Math.floor(((i + 0.5) / gateCount) * pool.length);
+          const cell = pool[Math.min(pool.length - 1, idx)];
+          mz.gates[`${cell.x},${cell.y}`] = { riddle: riddles[i % Math.max(1, riddles.length)], open: false };
+        }
+        mz.activeGate = null;
+        mz.shields = 3;
+        mz.moves = 0;
+        mz.score = 0;
+        mz.startedAt = Date.now();
+        mz.elapsed = 0;
+        mz.state = 'PLAYING';
+        mz.feedback = '';
+      };
+      buildMazeRound();
+
+      // 2. Time-Travel state
+      const tt = {
+        mode: 'growth', // 'growth' | 'deadline'
+        step: tree.list.length,
+        playing: false,
+        timer: null,
+        speed: 380,
+      };
+      const getOrderedGrowth = () =>
+        tree.list.slice().sort((a, b) => (meta[a.id]?.createdAt || 0) - (meta[b.id]?.createdAt || 0));
+      const getDeadlineDates = () =>
+        Array.from(new Set(tree.list.map((n) => meta[n.id]?.due || n.due).filter(Boolean))).sort();
+
+      // 3. Pomodoro state
+      const pm = {
+        nodeId: (typeof sel !== 'undefined' && tree.byId[sel]) ? String(sel) : (tree.list[0]?.id || ''),
+        minutes: 25,
+      };
+
+      // 4. Urgency state
+      const ug = {
+        selectedId: tree.list[0]?.id || '',
+      };
+
+      // 5. Decay state
+      const dc = {
+        days: LIVE.decayDays || 7,
+        confirmClean: false,
+      };
+
+      // 6. Voice state
+      const vc = {
+        transcript: '',
+        recording: false,
+        recObj: null,
+        countdown: 15,
+        recTimer: null,
+        busy: false,
+        status: '',
+        source: '',
+        preview: [],
+      };
+
+      // 7. Energy state
+      const en = {
+        filter: LIVE.energyFilter || 'all',
+      };
+
+      const stopProTimers = () => {
+        if (tt.timer) { clearInterval(tt.timer); tt.timer = null; tt.playing = false; }
+        if (vc.recObj) { try { vc.recObj.stop(); } catch (_e) {} vc.recObj = null; }
+        if (vc.recTimer) { clearInterval(vc.recTimer); vc.recTimer = null; }
+        vc.recording = false;
+      };
+
+      const movePlayer = (dx, dy) => {
+        if (mz.state !== 'PLAYING' || mz.activeGate) return;
+        const nx = mz.player.x + dx;
+        const ny = mz.player.y + dy;
+        if (!mz.data || nx < 0 || ny < 0 || nx >= mz.data.W || ny >= mz.data.H) return;
+        if (mz.data.grid[ny][nx] === 1) return;
+        const key = `${nx},${ny}`;
+        if (mz.gates[key] && !mz.gates[key].open) {
+          mz.activeGate = key;
+          mz.feedback = '';
+          playTone(420, 0.08, 'sine', 0.04);
+          ctx.rerender();
+          return;
+        }
+        mz.player = { x: nx, y: ny };
+        mz.moves += 1;
+        playTone(300, 0.04, 'sine', 0.025);
+        if (nx === mz.data.goal.x && ny === mz.data.goal.y) {
+          mz.elapsed = Math.max(1, Math.round((Date.now() - mz.startedAt) / 1000));
+          mz.state = 'VICTORY';
+          const bk = `maze:${mapKey()}:${mz.size}`;
+          const prev = loadBest()[bk];
+          if (prev == null || mz.elapsed < prev) saveBest(bk, mz.elapsed);
+          playTone(523, 0.12, 'triangle', 0.06);
+          setTimeout(() => playTone(659, 0.12, 'triangle', 0.06), 110);
+          setTimeout(() => playTone(784, 0.25, 'triangle', 0.07), 220);
+        }
+        ctx.rerender();
+      };
+
+      const onMazeKey = (e) => {
+        if (ctx.getTab() !== 'maze' || mz.state !== 'PLAYING') return;
+        if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+        const map = { ArrowUp: [0, -1], w: [0, -1], W: [0, -1], ArrowDown: [0, 1], s: [0, 1], S: [0, 1], ArrowLeft: [-1, 0], a: [-1, 0], A: [-1, 0], ArrowRight: [1, 0], d: [1, 0], D: [1, 0] };
+        const d = map[e.key];
+        if (d) { e.preventDefault(); movePlayer(d[0], d[1]); }
+      };
+      window.addEventListener('keydown', onMazeKey);
+
+      const cleanup = () => {
+        stopProTimers();
+        window.removeEventListener('keydown', onMazeKey);
+      };
+
+      // ---- Renderers ----
+      function renderMaze() {
+        const lg = LANG();
+        const m = mz.data;
+        const openGates = Object.values(mz.gates).filter((g) => g.open).length;
+        const totalGates = Object.keys(mz.gates).length;
+        const best = loadBest()[`maze:${mapKey()}:${mz.size}`];
+        const gateObj = mz.activeGate ? mz.gates[mz.activeGate] : null;
+        return `
+          <div class="cml-split">
+            <div class="cml-stage" style="flex-direction:column;gap:14px">
+              <div class="cmp-maze-grid" style="grid-template-columns:repeat(${m.W},auto)">
+                ${m.grid.map((row, y) => row.map((v, x) => {
+                  const key = `${x},${y}`;
+                  const isPlayer = mz.player.x === x && mz.player.y === y;
+                  const isGoal = m.goal.x === x && m.goal.y === y;
+                  const g = mz.gates[key];
+                  let cls = 'cmp-cell ' + (v === 1 ? 'wall' : 'floor');
+                  let ch = '';
+                  if (isPlayer) { cls = 'cmp-cell player'; ch = '●'; }
+                  else if (isGoal) { cls = 'cmp-cell goal'; ch = '★'; }
+                  else if (g) { cls = 'cmp-cell gate' + (g.open ? ' open' : ''); ch = g.open ? '✓' : '?'; }
+                  return `<button type="button" class="${cls}" data-mz-cell="${x},${y}" ${v === 1 ? 'disabled' : ''}>${ch}</button>`;
+                }).join('')).join('')}
+              </div>
+              <div class="cmp-dpad">
+                <span></span><button type="button" data-mz-dir="0,-1">↑</button><span></span>
+                <button type="button" data-mz-dir="-1,0">←</button>
+                <button type="button" data-mz-dir="0,1">↓</button>
+                <button type="button" data-mz-dir="1,0">→</button>
+              </div>
+            </div>
+            <aside class="cml-deck">
+              <div class="cml-row-btns" style="align-items:center">
+                <select id="cmp-mz-size" class="cml-input" style="flex:1">
+                  <option value="easy" ${mz.size === 'easy' ? 'selected' : ''}>${lg === 'en' ? 'Easy (9×7)' : lg === 'zh' ? '简单 (9×7)' : 'Dễ (9×7)'}</option>
+                  <option value="med" ${mz.size === 'med' ? 'selected' : ''}>${lg === 'en' ? 'Normal (11×9)' : lg === 'zh' ? '标准 (11×9)' : 'Vừa (11×9)'}</option>
+                  <option value="hard" ${mz.size === 'hard' ? 'selected' : ''}>${lg === 'en' ? 'Hard (13×9)' : lg === 'zh' ? '困难 (13×9)' : 'Khó (13×9)'}</option>
+                </select>
+                <button type="button" class="cml-btn pri" id="cmp-mz-new">${lg === 'en' ? 'New maze' : lg === 'zh' ? '新迷宫' : 'Mê cung mới'}</button>
+              </div>
+              <div class="cml-stats">
+                <div class="cml-stat"><span>${lg === 'en' ? 'Shields' : lg === 'zh' ? '护盾' : 'Lượt bảo vệ'}</span><b>${'♥'.repeat(mz.shields)}${'·'.repeat(Math.max(0, 3 - mz.shields))}</b></div>
+                <div class="cml-stat"><span>${lg === 'en' ? 'Gates' : lg === 'zh' ? '门锁' : 'Cổng đã mở'}</span><b>${openGates} / ${totalGates}</b></div>
+                <div class="cml-stat"><span>${lg === 'en' ? 'Score' : lg === 'zh' ? '得分' : 'Điểm'}</span><b>${mz.score}</b></div>
+                <div class="cml-stat"><span>${lg === 'en' ? 'Moves' : lg === 'zh' ? '步数' : 'Bước đi'}</span><b>${mz.moves}</b></div>
+              </div>
+              ${best != null ? `<p class="cml-hint cml-num">${lg === 'en' ? 'Best time' : lg === 'zh' ? '最佳用时' : 'Kỷ lục'}: <b>${best}s</b></p>` : ''}
+              ${mz.state === 'VICTORY' ? `
+                <div style="padding:12px;border-radius:11px;background:color-mix(in srgb,#059669 12%,var(--panel-solid,#fff));border:1px solid #059669">
+                  <b>${lg === 'en' ? 'Escaped the maze!' : lg === 'zh' ? '成功通关迷宫！' : 'Thoát khỏi mê cung!'}</b>
+                  <p class="cml-hint cml-num" style="margin-top:4px">${mz.elapsed}s · ${mz.moves} ${lg === 'en' ? 'moves' : lg === 'zh' ? '步' : 'bước'} · ${mz.score} pts</p>
+                </div>
+              ` : mz.state === 'GAME_OVER' ? `
+                <div style="padding:12px;border-radius:11px;background:color-mix(in srgb,#dc2626 12%,var(--panel-solid,#fff));border:1px solid #dc2626">
+                  <b>${lg === 'en' ? 'Out of shields' : lg === 'zh' ? '护盾耗尽' : 'Hết lượt bảo vệ'}</b>
+                  <p class="cml-hint" style="margin-top:4px">${lg === 'en' ? 'Try again with a fresh maze.' : lg === 'zh' ? '再试一次吧。' : 'Bấm Mê cung mới để chinh phục lại.'}</p>
+                </div>
+              ` : gateObj ? `
+                <div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:11px;border:1px solid var(--acc,#2563eb);background:var(--soft,#f1f5f9)">
+                  <b style="font-size:13px">${lg === 'en' ? 'Answer to unlock gate' : lg === 'zh' ? '回答正确即可开门' : 'Giải đố để mở cổng'}</b>
+                  <div style="font-size:13.5px;line-height:1.45">${esc(gateObj.riddle.q)}</div>
+                  ${gateObj.riddle.opts.map((opt) => `<button type="button" class="cml-btn" style="height:auto;padding:8px 10px;text-align:left;white-space:normal" data-mz-ans="${esc(opt)}">${esc(opt)}</button>`).join('')}
+                  ${mz.feedback ? `<small style="color:#dc2626;font-weight:600">${esc(mz.feedback)}</small>` : ''}
+                </div>
+              ` : `
+                <p class="cml-hint">${lg === 'en' ? 'Move with Arrow/WASD keys, D-pad, or click an adjacent tile. Unlock ? gates by answering mind-map riddles to reach ★.' : lg === 'zh' ? '用方向键/WASD、点击相邻格子或下方按钮移动。答对 ? 门锁谜题即可到达 ★。' : 'Dùng phím mũi tên / WASD, nút điều hướng hoặc bấm ô cạnh bên để đi. Trả lời câu đố ở cổng ? để mở đường tới ★.'}</p>
+              `}
+            </aside>
+          </div>
+        `;
+      }
+
+      function renderTimeTravel() {
+        const lg = LANG();
+        const ordered = getOrderedGrowth();
+        const dates = getDeadlineDates();
+        const maxVal = tt.mode === 'growth' ? Math.max(1, ordered.length) : Math.max(1, dates.length);
+        const curStep = Math.min(maxVal, Math.max(1, tt.step));
+        const activeIds = new Set();
+        let statusLbl = '';
+        if (tt.mode === 'growth') {
+          ordered.slice(0, curStep).forEach((n) => activeIds.add(n.id));
+          const latest = ordered[curStep - 1];
+          statusLbl = `${curStep} / ${ordered.length}` + (latest ? ` · ${latest.title}` : '');
+        } else if (dates.length) {
+          const curDate = dates[curStep - 1];
+          tree.list.forEach((n) => {
+            const d = meta[n.id]?.due || n.due;
+            if (!d || d <= curDate) activeIds.add(n.id);
+          });
+          statusLbl = `${curDate} · ${activeIds.size}/${tree.list.length}`;
+        } else {
+          statusLbl = lg === 'en' ? 'No deadlines yet — set dates in Urgency Map or Voice.' : lg === 'zh' ? '暂无截止日期，可在紧急雷达或语音中设置。' : 'Chưa có deadline — hãy gắn ngày ở mục Độ gấp hoặc Giọng nói.';
+        }
+
+        // Build simple clean SVG layout
+        const pos = {};
+        let leafY = 0;
+        const nW = 152, nH = 40, gX = 52, gY = 14;
+        const place = (id) => {
+          const n = tree.byId[id];
+          if (!n) return 0;
+          const kids = n.childrenIds.filter((c) => tree.byId[c]);
+          const y = !kids.length ? (leafY++) * (nH + gY) : (() => { const ys = kids.map(place); return (ys[0] + ys[ys.length - 1]) / 2; })();
+          pos[id] = { x: n.depth * (nW + gX), y };
+          return y;
+        };
+        if (tree.list[0]) place(tree.list[0].id);
+        let maxX = 400, maxY = 240;
+        Object.values(pos).forEach((p) => { maxX = Math.max(maxX, p.x + nW); maxY = Math.max(maxY, p.y + nH); });
+
+        return `
+          <div class="cmp-tt-wrap">
+            <div class="cml-toolbar" style="padding:10px 18px">
+              <div class="cml-seg" style="display:flex;width:auto">
+                <button type="button" class="${tt.mode === 'growth' ? 'on' : ''}" data-tt-mode="growth">${lg === 'en' ? 'Growth order' : lg === 'zh' ? '生长过程' : 'Sơ đồ mọc dần'}</button>
+                <button type="button" class="${tt.mode === 'deadline' ? 'on' : ''}" data-tt-mode="deadline">${lg === 'en' ? 'By deadline' : lg === 'zh' ? '按截止日期' : 'Theo deadline'}</button>
+              </div>
+              <button type="button" class="cml-btn" id="cmp-tt-canvas">${lg === 'en' ? 'Scrub on main canvas' : lg === 'zh' ? '在主画布播放' : 'Xem trực tiếp trên sơ đồ chính'}</button>
+            </div>
+            <div class="cml-stage" style="flex:1">
+              <svg viewBox="0 0 ${maxX + 48} ${maxY + 48}" width="${maxX + 48}" height="${maxY + 48}">
+                ${tree.list.filter((n) => n.parentId && pos[n.id] && pos[n.parentId]).map((n) => {
+                  const p = pos[n.parentId], c = pos[n.id];
+                  const vis = activeIds.has(n.id) && activeIds.has(n.parentId);
+                  return `<path d="M${p.x + nW + 24},${p.y + nH / 2 + 24} C${p.x + nW + 50},${p.y + nH / 2 + 24} ${c.x - 2},${c.y + nH / 2 + 24} ${c.x + 24},${c.y + nH / 2 + 24}" fill="none" stroke="${vis ? 'var(--acc,#2563eb)' : 'var(--line,#cbd5e1)'}" stroke-width="${vis ? 2.4 : 1.2}" opacity="${vis ? 1 : 0.25}"/>`;
+                }).join('')}
+                ${tree.list.map((n) => {
+                  const p = pos[n.id];
+                  if (!p) return '';
+                  const vis = activeIds.has(n.id);
+                  const d = meta[n.id]?.due || n.due;
+                  return `
+                    <g transform="translate(${p.x + 24},${p.y + 24})" opacity="${vis ? 1 : 0.14}">
+                      <rect width="${nW}" height="${nH}" rx="9" fill="${vis ? 'var(--panel-solid,#fff)' : 'var(--soft,#f1f5f9)'}" stroke="${vis ? 'var(--acc,#2563eb)' : 'var(--line,#cbd5e1)'}" stroke-width="${vis ? 2 : 1}"/>
+                      <text x="10" y="${d ? 18 : 24}" font-size="12" font-weight="600" fill="var(--ink,#0f172a)">${esc(n.title.length > 18 ? n.title.slice(0, 17) + '…' : n.title)}</text>
+                      ${d ? `<text x="10" y="32" font-size="10" fill="var(--mute,#64748b)">${esc(d)}</text>` : ''}
+                    </g>
+                  `;
+                }).join('')}
+              </svg>
+            </div>
+            <div class="cmp-tt-bar">
+              <button type="button" class="cml-btn pri" id="cmp-tt-play">${tt.playing ? '❚❚' : '▶'}</button>
+              <input type="range" id="cmp-tt-slider" min="1" max="${maxVal}" value="${curStep}" ${tt.mode === 'deadline' && !dates.length ? 'disabled' : ''}>
+              <span class="cml-num" id="cmp-tt-lbl" style="font-size:12.5px;min-width:140px;text-align:right">${esc(statusLbl)}</span>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderPomodoro() {
+        const lg = LANG();
+        return `
+          <div class="cml-pane" style="max-width:680px">
+            <h4 style="margin:0;font-size:16px">${lg === 'en' ? 'Pomodoro Node Focus' : lg === 'zh' ? '节点番茄专注' : 'Ép xung tập trung (Pomodoro)'}</h4>
+            <p class="cml-hint">${lg === 'en' ? 'Select one branch and start the timer. The rest of your mind map dims out while a live countdown floats right on that branch.' : lg === 'zh' ? '选择一个分支开启倒计时。画布其余部分将自动变暗虚化，倒计时悬浮在该节点上方。' : 'Chọn 1 nhánh và bấm bắt đầu: toàn bộ phần còn lại của sơ đồ sẽ mờ tối đi, chỉ giữ sáng nhánh đang làm kèm đồng hồ đếm ngược ngay trên ô.'}</p>
+            <div class="cml-field">
+              <label for="cmp-pm-node">${lg === 'en' ? 'Target branch' : lg === 'zh' ? '目标分支' : 'Chọn nhánh tập trung'}</label>
+              <select id="cmp-pm-node">
+                ${tree.list.map((n) => `<option value="${esc(n.id)}" ${n.id === pm.nodeId ? 'selected' : ''}>${'— '.repeat(Math.min(4, n.depth))}${esc(n.title)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="cml-field">
+              <label>${lg === 'en' ? 'Duration (minutes)' : lg === 'zh' ? '时长（分钟）' : 'Thời gian (phút)'}</label>
+              <div class="cml-row-btns">
+                ${[5, 15, 25, 45].map((m) => `<button type="button" class="cml-btn ${pm.minutes === m ? 'on' : ''}" data-pm-min="${m}">${m} min</button>`).join('')}
+                <input type="number" id="cmp-pm-custom" class="cml-input cml-num" min="1" max="180" value="${pm.minutes}" style="width:90px">
+              </div>
+            </div>
+            <div class="cml-row-btns" style="margin-top:6px">
+              <button type="button" class="cml-btn pri" id="cmp-pm-start">${lg === 'en' ? 'Start Focus Spotlight' : lg === 'zh' ? '开启专注聚光' : 'Bắt đầu tập trung'}</button>
+              ${LIVE.focusNodeId ? `<button type="button" class="cml-btn" id="cmp-pm-stop">${lg === 'en' ? 'Stop active timer' : lg === 'zh' ? '结束当前专注' : 'Tắt đồng hồ đang chạy'}</button>` : ''}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderUrgency() {
+        const lg = LANG();
+        const cx = 310, cy = 230;
+        const nodes = tree.list.map((n, idx) => {
+          const due = meta[n.id]?.due || n.due;
+          const dLeft = diffDaysFromToday(due);
+          let ring = 2; // 0 = urgent, 1 = soon, 2 = far/none
+          let lbl = lg === 'en' ? 'No date' : lg === 'zh' ? '未设期限' : 'Chưa hẹn';
+          let col = '#64748b';
+          if (dLeft !== null) {
+            if (dLeft < 0) { ring = 0; lbl = lg === 'en' ? `Overdue ${-dLeft}d` : `Quá hạn ${-dLeft}n`; col = '#dc2626'; }
+            else if (dLeft <= 1) { ring = 0; lbl = dLeft === 0 ? (lg === 'en' ? 'Today' : 'Hôm nay') : (lg === 'en' ? 'Tomorrow' : 'Ngày mai'); col = '#dc2626'; }
+            else if (dLeft <= 7) { ring = 1; lbl = lg === 'en' ? `${dLeft}d left` : `Còn ${dLeft}n`; col = '#d97706'; }
+            else { ring = 2; lbl = lg === 'en' ? `${dLeft}d left` : `Còn ${dLeft}n`; col = '#0284c7'; }
+          }
+          const radius = ring === 0 ? 68 + (idx % 3) * 14 : ring === 1 ? 135 + (idx % 2) * 16 : 196 + (idx % 2) * 10;
+          const angle = (idx / Math.max(1, tree.list.length)) * Math.PI * 2 - Math.PI / 2;
+          return { n, due, dLeft, ring, lbl, col, x: cx + Math.cos(angle) * radius, y: cy + Math.sin(angle) * radius };
+        });
+        const selObj = nodes.find((x) => x.n.id === ug.selectedId) || nodes[0];
+        return `
+          <div class="cml-split">
+            <div class="cml-stage">
+              <svg viewBox="0 0 620 460" width="620" height="460">
+                <circle cx="${cx}" cy="${cy}" r="205" fill="none" stroke="var(--line,#cbd5e1)" stroke-dasharray="5 5"/>
+                <circle cx="${cx}" cy="${cy}" r="142" fill="none" stroke="rgba(217,119,6,0.4)" stroke-dasharray="5 5"/>
+                <circle cx="${cx}" cy="${cy}" r="84" fill="rgba(220,38,38,0.06)" stroke="rgba(220,38,38,0.48)"/>
+                <circle cx="${cx}" cy="${cy}" r="14" fill="var(--ink,#0f172a)"/>
+                <text x="${cx}" y="${cy - 88}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#dc2626">${lg === 'en' ? 'URGENT (0–1d)' : lg === 'zh' ? '紧急 (0–1天)' : 'GẤP (0–1 ngày)'}</text>
+                <text x="${cx}" y="${cy - 146}" text-anchor="middle" font-size="10.5" font-weight="600" fill="#b45309">${lg === 'en' ? 'SOON (2–7d)' : lg === 'zh' ? '近期 (2–7天)' : 'SẮP TỚI (2–7 ngày)'}</text>
+                <text x="${cx}" y="${cy - 210}" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--mute,#64748b)">${lg === 'en' ? 'LATER / NO DATE' : lg === 'zh' ? '远期 / 未设期限' : 'CÒN XA / CHƯA HẸN'}</text>
+                ${nodes.map((o) => `
+                  <g class="cml-node" data-ug-node="${esc(o.n.id)}" transform="translate(${o.x},${o.y})">
+                    <circle r="${o.n.id === ug.selectedId ? 11 : 8}" fill="${o.col}" stroke="#fff" stroke-width="2"/>
+                    <text x="0" y="-12" text-anchor="middle" font-size="11" font-weight="${o.n.id === ug.selectedId ? 700 : 600}" fill="var(--ink,#0f172a)">${esc(o.n.title.length > 14 ? o.n.title.slice(0, 13) + '…' : o.n.title)}</text>
+                  </g>
+                `).join('')}
+              </svg>
+            </div>
+            <aside class="cml-deck">
+              <p class="cml-hint">${lg === 'en' ? 'Urgent and overdue cells are pulled straight to the center; distant or unscheduled ideas drift to the outer ring.' : lg === 'zh' ? '逾期或紧急节点会自动吸附到中心并标红；远期或未安排的任务被推向外圈。' : 'Các ô sắp tới hạn hoặc quá hạn sẽ tự hút gần tâm và chuyển đỏ; ô còn xa hoặc chưa hẹn sẽ dạt ra rìa ngoài.'}</p>
+              ${selObj ? `
+                <div class="cml-field">
+                  <label>${esc(selObj.n.title)}</label>
+                  <small style="color:${selObj.col};font-weight:700">${esc(selObj.lbl)}</small>
+                  <input type="date" id="cmp-ug-date" class="cml-input" value="${esc(selObj.due || '')}">
+                  <div class="cml-row-btns">
+                    <button type="button" class="cml-btn" data-ug-q="0">${lg === 'en' ? 'Today' : 'Hôm nay'}</button>
+                    <button type="button" class="cml-btn" data-ug-q="1">${lg === 'en' ? '+1d' : 'Mai'}</button>
+                    <button type="button" class="cml-btn" data-ug-q="5">+5d</button>
+                    <button type="button" class="cml-btn ghost" data-ug-q="clear">${lg === 'en' ? 'Clear' : 'Bỏ hạn'}</button>
+                  </div>
+                </div>
+              ` : ''}
+              <div class="cml-field" style="flex:1;min-height:0">
+                <label>${lg === 'en' ? 'All nodes by urgency' : lg === 'zh' ? '按紧急度排序' : 'Xếp hạng độ gấp'}</label>
+                <div class="cml-log">
+                  ${nodes.slice().sort((a, b) => (a.dLeft ?? 9999) - (b.dLeft ?? 9999)).map((o) => `
+                    <button type="button" class="cml-log-item" data-ug-node="${esc(o.n.id)}">
+                      <span style="color:${o.col};font-weight:700">${esc(o.lbl)}</span>${esc(o.n.title)}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            </aside>
+          </div>
+        `;
+      }
+
+      function renderDecay() {
+        const lg = LANG();
+        const now = Date.now();
+        const items = tree.list.filter((n) => n.parentId).map((n) => {
+          const touched = meta[n.id]?.touchedAt || now;
+          const age = Math.floor((now - touched) / DAY_MS);
+          return { n, age, dusty: age >= dc.days };
+        }).sort((a, b) => b.age - a.age);
+        const dustyCount = items.filter((x) => x.dusty).length;
+        return `
+          <div class="cml-pane">
+            <div class="cml-toolbar">
+              <div class="cml-row-btns" style="align-items:center">
+                <label style="font-size:12.5px;display:flex;align-items:center;gap:8px">
+                  <span>${lg === 'en' ? 'Dust threshold' : lg === 'zh' ? '积灰天数' : 'Ngưỡng bám bụi'}:</span>
+                  <input type="range" id="cmp-dc-days" min="1" max="30" value="${dc.days}" style="width:110px;accent-color:var(--acc,#2563eb)">
+                  <b class="cml-num" id="cmp-dc-days-v">${dc.days}d</b>
+                </label>
+                <button type="button" class="cml-btn ${LIVE.decayOn ? 'on' : ''}" id="cmp-dc-live">${LIVE.decayOn ? (lg === 'en' ? 'Dust ON (canvas)' : 'Đang bám bụi (tắt)') : (lg === 'en' ? 'Show dust on canvas' : 'Hiện bụi trên sơ đồ chính')}</button>
+              </div>
+              <div class="cml-row-btns">
+                <button type="button" class="cml-btn" id="cmp-dc-sim">${lg === 'en' ? 'Simulate old node (+8d)' : lg === 'zh' ? '模拟过期 (+8天)' : 'Giả lập 1 ô cũ (+8 ngày)'}</button>
+                <button type="button" class="cml-btn" id="cmp-dc-refresh-all">${lg === 'en' ? 'Refresh all' : 'Làm mới tất cả'}</button>
+              </div>
+            </div>
+            <p class="cml-hint cml-num">${lg === 'en' ? `${dustyCount} dusty ideas untouched for ≥ ${dc.days} days.` : `${dustyCount} ô bị bám bụi vì quá ${dc.days} ngày chưa đụng vào.`}</p>
+            <div class="cmp-dust-grid">
+              ${items.map((x) => `
+                <div class="cmp-dust-card ${x.dusty ? '' : 'fresh'}">
+                  ${x.dusty ? `<svg class="cmp-crack" viewBox="0 0 200 100" preserveAspectRatio="none"><path d="M0,20 L48,38 L70,28 L120,62 L152,55 L200,82" fill="none" stroke="#6b4f35" stroke-width="1.2"/></svg>` : ''}
+                  <b>${esc(x.n.title)}</b>
+                  <small class="cml-num">${x.dusty ? '▲ ' : ''}${x.age} ${lg === 'en' ? 'days untouched' : lg === 'zh' ? '天未操作' : 'ngày chưa đụng'}</small>
+                  <div class="cml-row-btns">
+                    <button type="button" class="cml-btn" data-dc-touch="${esc(x.n.id)}" style="height:30px;padding:0 10px">${lg === 'en' ? 'Refresh' : 'Làm mới'}</button>
+                    <button type="button" class="cml-btn" data-dc-due="${esc(x.n.id)}" style="height:30px;padding:0 10px">${lg === 'en' ? 'Due tomorrow' : 'Hẹn ngày mai'}</button>
+                    <button type="button" class="cml-btn ghost" data-dc-del="${esc(x.n.id)}" style="height:30px;padding:0 10px;color:#dc2626">${lg === 'en' ? 'Delete' : 'Xóa'}</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderVoice() {
+        const lg = LANG();
+        const hasSpeech = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+        const parentNode = (typeof find === 'function' && typeof S !== 'undefined' && S && S.root) ? (find(S.root, sel) || S.root) : null;
+        return `
+          <div class="cml-pane" style="max-width:860px">
+            <div class="cml-toolbar">
+              <div class="cml-row-btns" style="align-items:center">
+                <button type="button" class="cmp-mic-btn ${vc.recording ? 'rec' : ''}" id="cmp-vc-mic" ${hasSpeech ? '' : 'disabled'}>
+                  ${vc.recording ? `${lg === 'en' ? 'Stop' : 'Dừng ghi'} (${vc.countdown}s)` : (lg === 'en' ? 'Record voice' : lg === 'zh' ? '开始录音' : 'Bấm nói nhanh (15s)')}
+                </button>
+                <span class="cml-hint">${parentNode ? `${lg === 'en' ? 'Target' : 'Nhánh đích'}: <b>${esc(parentNode.t)}</b>` : ''}</span>
+              </div>
+              ${!hasSpeech ? `<span class="cml-hint">${lg === 'en' ? 'Browser has no mic speech API — type or paste below.' : 'Trình duyệt không hỗ trợ mic — bạn vẫn có thể gõ/dán nhanh bên dưới.'}</span>` : ''}
+            </div>
+            <textarea class="cmp-ta" id="cmp-vc-ta" placeholder="${lg === 'en' ? 'Example: Finish slides by Friday, then review chapter 3 tomorrow, and clean up emails later...' : 'Ví dụ: Thứ 6 phải làm xong slide thuyết trình, ngày mai ôn chương 3, rồi cuối tuần dọn lại mail…'}">${esc(vc.transcript)}</textarea>
+            <div class="cml-row-btns">
+              <button type="button" class="cml-btn pri" id="cmp-vc-ai" ${vc.busy ? 'disabled' : ''}>${vc.busy ? '…' : (lg === 'en' ? 'Extract with AI' : lg === 'zh' ? 'AI 拆分分支' : 'Tách bằng AI')}</button>
+              <button type="button" class="cml-btn" id="cmp-vc-local">${lg === 'en' ? 'Quick split (local)' : lg === 'zh' ? '本地快速拆分' : 'Tách nhanh (không cần AI)'}</button>
+              ${vc.status ? `<span class="cml-hint" style="align-self:center">${esc(vc.status)}</span>` : ''}
+            </div>
+            ${vc.preview.length ? `
+              <div style="margin-top:6px">
+                <div class="cml-hint" style="margin-bottom:6px"><b>${vc.preview.length}</b> ${lg === 'en' ? 'branches ready to add' : 'nhánh sẵn sàng thêm'} ${vc.source ? `· ${esc(vc.source)}` : ''}</div>
+                ${vc.preview.map((b, i) => `
+                  <div class="cmp-preview-row">
+                    <input type="text" class="cml-input" data-vc-t="${i}" value="${esc(b.text)}">
+                    <input type="date" class="cml-input" data-vc-d="${i}" value="${esc(b.dueDate || '')}">
+                    <select class="cml-input" data-vc-e="${i}">
+                      <option value="low" ${b.energy === 'low' ? 'selected' : ''}>${lg === 'en' ? 'Low' : 'Nhẹ nhàng'}</option>
+                      <option value="med" ${b.energy === 'med' ? 'selected' : ''}>${lg === 'en' ? 'Medium' : 'Vừa sức'}</option>
+                      <option value="high" ${b.energy === 'high' ? 'selected' : ''}>${lg === 'en' ? 'Deep' : 'Não căng'}</option>
+                    </select>
+                    <button type="button" class="cml-btn ghost" data-vc-rm="${i}" style="height:34px;padding:0 10px">✕</button>
+                  </div>
+                `).join('')}
+                <div class="cml-row-btns" style="margin-top:10px;justify-content:flex-end">
+                  <button type="button" class="cml-btn pri" id="cmp-vc-add">${lg === 'en' ? 'Add branches to map' : 'Thêm vào sơ đồ'}</button>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      function renderEnergy() {
+        const lg = LANG();
+        const rank = { low: 1, med: 2, high: 3 };
+        const lbl = {
+          low: lg === 'en' ? 'Light / easy' : lg === 'zh' ? '轻松' : 'Nhẹ nhàng',
+          med: lg === 'en' ? 'Medium' : lg === 'zh' ? '适中' : 'Vừa sức',
+          high: lg === 'en' ? 'Deep focus' : lg === 'zh' ? '烧脑' : 'Não căng',
+        };
+        const items = tree.list.filter((n) => n.parentId);
+        const shown = en.filter === 'all' ? items : items.filter((n) => rank[meta[n.id]?.energy || 'med'] <= rank[en.filter]);
+        return `
+          <div class="cml-pane">
+            <div class="cml-toolbar">
+              <div class="cml-seg" style="display:flex;width:auto">
+                <button type="button" class="${en.filter === 'all' ? 'on' : ''}" data-en-f="all">${lg === 'en' ? 'All' : 'Tất cả'}</button>
+                <button type="button" class="${en.filter === 'low' ? 'on' : ''}" data-en-f="low">${lg === 'en' ? 'Low battery' : 'Pin yếu (Nhẹ)'}</button>
+                <button type="button" class="${en.filter === 'med' ? 'on' : ''}" data-en-f="med">${lg === 'en' ? 'Medium' : 'Pin vừa'}</button>
+                <button type="button" class="${en.filter === 'high' ? 'on' : ''}" data-en-f="high">${lg === 'en' ? 'Full battery' : 'Full pin'}</button>
+              </div>
+              <button type="button" class="cml-btn ${LIVE.energyFilter !== 'all' ? 'on' : ''}" id="cmp-en-apply">${LIVE.energyFilter !== 'all' ? (lg === 'en' ? 'Clear canvas filter' : 'Tắt lọc trên sơ đồ') : (lg === 'en' ? 'Apply to main canvas' : 'Lọc trực tiếp trên sơ đồ chính')}</button>
+            </div>
+            <p class="cml-hint cml-num">${lg === 'en' ? `Showing ${shown.length} / ${items.length} doable branches right now.` : `Đang hiển thị ${shown.length} / ${items.length} việc vừa sức với mức pin hiện tại.`}</p>
+            <div class="cmp-list">
+              ${shown.map((n) => {
+                const cur = meta[n.id]?.energy || 'med';
+                return `
+                  <div class="cmp-row">
+                    <div>
+                      <b style="font-size:13.5px">${esc(n.title)}</b>
+                      <div class="cml-hint">${esc(n.path.slice(0, -1).join(' → '))}</div>
+                    </div>
+                    <div class="cml-seg" style="display:flex;width:auto">
+                      <button type="button" class="${cur === 'low' ? 'on' : ''}" data-en-set="${esc(n.id)}|low">${esc(lbl.low)}</button>
+                      <button type="button" class="${cur === 'med' ? 'on' : ''}" data-en-set="${esc(n.id)}|med">${esc(lbl.med)}</button>
+                      <button type="button" class="${cur === 'high' ? 'on' : ''}" data-en-set="${esc(n.id)}|high">${esc(lbl.high)}</button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      const render = (tab) => {
+        if (tab === 'maze') return renderMaze();
+        if (tab === 'timetravel') return renderTimeTravel();
+        if (tab === 'pomodoro') return renderPomodoro();
+        if (tab === 'urgency') return renderUrgency();
+        if (tab === 'decay') return renderDecay();
+        if (tab === 'voice') return renderVoice();
+        if (tab === 'energy') return renderEnergy();
+        return '';
+      };
+
+      const bind = (body, tab) => {
+        const mzSz = body.querySelector('#cmp-mz-size');
+        if (mzSz) mzSz.onchange = () => { mz.size = mzSz.value; buildMazeRound(); ctx.rerender(); };
+
+        const ttS = body.querySelector('#cmp-tt-slider');
+        if (ttS) {
+          ttS.oninput = () => {
+            tt.step = Number(ttS.value);
+            ctx.rerender();
+          };
+        }
+        const pmN = body.querySelector('#cmp-pm-node');
+        if (pmN) pmN.onchange = () => { pm.nodeId = pmN.value; };
+        const pmC = body.querySelector('#cmp-pm-custom');
+        if (pmC) pmC.oninput = () => { pm.minutes = Math.max(1, Math.min(180, Number(pmC.value) || 25)); };
+
+        const ugD = body.querySelector('#cmp-ug-date');
+        if (ugD) {
+          ugD.onchange = () => {
+            updateNodeMeta(ug.selectedId, { due: ugD.value, touchedAt: Date.now() });
+            ctx.rerender();
+          };
+        }
+
+        const dcD = body.querySelector('#cmp-dc-days');
+        if (dcD) {
+          dcD.oninput = () => {
+            dc.days = Number(dcD.value);
+            LIVE.decayDays = dc.days;
+            const v = body.querySelector('#cmp-dc-days-v');
+            if (v) v.textContent = dc.days + 'd';
+          };
+          dcD.onchange = () => { applyLiveCanvasEffects(); ctx.rerender(); };
+        }
+
+        const vcTa = body.querySelector('#cmp-vc-ta');
+        if (vcTa) vcTa.oninput = () => { vc.transcript = vcTa.value; };
+
+        body.querySelectorAll('[data-vc-t]').forEach((el) => {
+          el.oninput = () => { vc.preview[Number(el.dataset.vcT)].text = el.value; };
+        });
+        body.querySelectorAll('[data-vc-d]').forEach((el) => {
+          el.onchange = () => { vc.preview[Number(el.dataset.vcD)].dueDate = el.value; };
+        });
+        body.querySelectorAll('[data-vc-e]').forEach((el) => {
+          el.onchange = () => { vc.preview[Number(el.dataset.vcE)].energy = el.value; };
+        });
+      };
+
+      const handleClick = (t, tab) => {
+        // Maze
+        if (t.closest('#cmp-mz-new')) { buildMazeRound(); ctx.rerender(); return true; }
+        const dir = t.closest('[data-mz-dir]');
+        if (dir) { const [dx, dy] = dir.dataset.mzDir.split(',').map(Number); movePlayer(dx, dy); return true; }
+        const cell = t.closest('[data-mz-cell]');
+        if (cell) {
+          const [cx, cy] = cell.dataset.mzCell.split(',').map(Number);
+          const dx = cx - mz.player.x;
+          const dy = cy - mz.player.y;
+          if (Math.abs(dx) + Math.abs(dy) === 1) movePlayer(dx, dy);
+          return true;
+        }
+        const ans = t.closest('[data-mz-ans]');
+        if (ans && mz.activeGate) {
+          const g = mz.gates[mz.activeGate];
+          if (ans.dataset.mzAns === g.riddle.a) {
+            g.open = true;
+            const [gx, gy] = mz.activeGate.split(',').map(Number);
+            mz.player = { x: gx, y: gy };
+            mz.activeGate = null;
+            mz.score += 100;
+            mz.feedback = '';
+            playTone(620, 0.14, 'triangle', 0.06);
+          } else {
+            mz.shields -= 1;
+            mz.feedback = LANG() === 'en' ? 'Wrong answer — try again!' : 'Chưa đúng — thử lại nhé!';
+            playTone(180, 0.16, 'sawtooth', 0.04);
+            if (mz.shields <= 0) { mz.state = 'GAME_OVER'; mz.activeGate = null; }
+          }
+          ctx.rerender();
+          return true;
+        }
+
+        // Time-Travel
+        const ttm = t.closest('[data-tt-mode]');
+        if (ttm) {
+          tt.mode = ttm.dataset.ttMode;
+          tt.playing = false;
+          if (tt.timer) { clearInterval(tt.timer); tt.timer = null; }
+          tt.step = tt.mode === 'growth' ? tree.list.length : Math.max(1, getDeadlineDates().length);
+          ctx.rerender();
+          return true;
+        }
+        if (t.closest('#cmp-tt-play')) {
+          if (tt.playing) {
+            tt.playing = false;
+            if (tt.timer) { clearInterval(tt.timer); tt.timer = null; }
+          } else {
+            const maxVal = tt.mode === 'growth' ? tree.list.length : Math.max(1, getDeadlineDates().length);
+            if (tt.step >= maxVal) tt.step = 1;
+            tt.playing = true;
+            tt.timer = setInterval(() => {
+              if (tt.step >= maxVal) { tt.playing = false; clearInterval(tt.timer); tt.timer = null; ctx.rerender(); return; }
+              tt.step += 1;
+              ctx.rerender();
+            }, tt.speed);
+          }
+          ctx.rerender();
+          return true;
+        }
+        if (t.closest('#cmp-tt-canvas')) {
+          ctx.close();
+          startLiveTimeTravel();
+          return true;
+        }
+
+        // Pomodoro
+        const pmm = t.closest('[data-pm-min]');
+        if (pmm) { pm.minutes = Number(pmm.dataset.pmMin); ctx.rerender(); return true; }
+        if (t.closest('#cmp-pm-start')) {
+          const n = tree.byId[pm.nodeId] || tree.list[0];
+          if (n) { ctx.close(); startPomodoroOnCanvas(n.id, n.title, pm.minutes); }
+          return true;
+        }
+        if (t.closest('#cmp-pm-stop')) { stopPomodoro(); ctx.rerender(); return true; }
+
+        // Urgency
+        const ugn = t.closest('[data-ug-node]');
+        if (ugn) { ug.selectedId = ugn.dataset.ugNode; ctx.rerender(); return true; }
+        const ugq = t.closest('[data-ug-q]');
+        if (ugq && ug.selectedId) {
+          const due = ugq.dataset.ugQ === 'clear' ? '' : addDaysIso(Number(ugq.dataset.ugQ));
+          updateNodeMeta(ug.selectedId, { due, touchedAt: Date.now() });
+          ctx.rerender();
+          return true;
+        }
+
+        // Decay
+        if (t.closest('#cmp-dc-live')) {
+          LIVE.decayOn = !LIVE.decayOn;
+          LIVE.decayDays = dc.days;
+          applyLiveCanvasEffects();
+          ctx.rerender();
+          return true;
+        }
+        if (t.closest('#cmp-dc-sim')) {
+          const target = tree.list.find((n) => n.parentId);
+          if (target) {
+            updateNodeMeta(target.id, { touchedAt: Date.now() - 8 * DAY_MS });
+            meta[target.id].touchedAt = Date.now() - 8 * DAY_MS;
+            applyLiveCanvasEffects();
+            ctx.rerender();
+          }
+          return true;
+        }
+        if (t.closest('#cmp-dc-refresh-all')) {
+          const now = Date.now();
+          tree.list.forEach((n) => { updateNodeMeta(n.id, { touchedAt: now }); meta[n.id].touchedAt = now; });
+          applyLiveCanvasEffects();
+          ctx.rerender();
+          return true;
+        }
+        const dct = t.closest('[data-dc-touch]');
+        if (dct) {
+          const now = Date.now();
+          updateNodeMeta(dct.dataset.dcTouch, { touchedAt: now });
+          meta[dct.dataset.dcTouch].touchedAt = now;
+          applyLiveCanvasEffects();
+          ctx.rerender();
+          return true;
+        }
+        const dcd = t.closest('[data-dc-due]');
+        if (dcd) {
+          const d = addDaysIso(1);
+          updateNodeMeta(dcd.dataset.dcDue, { due: d, touchedAt: Date.now() });
+          meta[dcd.dataset.dcDue].due = d;
+          meta[dcd.dataset.dcDue].touchedAt = Date.now();
+          applyLiveCanvasEffects();
+          ctx.rerender();
+          return true;
+        }
+        const dcdel = t.closest('[data-dc-del]');
+        if (dcdel && typeof S !== 'undefined' && S && S.root) {
+          const targetId = dcdel.dataset.dcDel;
+          const removeFrom = (node) => {
+            if (!node || !Array.isArray(node.c)) return false;
+            const idx = node.c.findIndex((c) => String(c.id) === String(targetId));
+            if (idx >= 0) { node.c.splice(idx, 1); return true; }
+            return node.c.some(removeFrom);
+          };
+          if (typeof snap === 'function') snap();
+          if (removeFrom(S.root)) {
+            if (typeof save === 'function') save();
+            if (typeof render === 'function') render();
+            const fresh = collectFullTree(160);
+            tree.list = fresh.list;
+            tree.byId = fresh.byId;
+            ctx.rerender();
+          }
+          return true;
+        }
+
+        // Voice
+        if (t.closest('#cmp-vc-mic')) {
+          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (!SR) return true;
+          if (vc.recording) {
+            try { vc.recObj?.stop(); } catch (_e) {}
+            vc.recording = false;
+            if (vc.recTimer) { clearInterval(vc.recTimer); vc.recTimer = null; }
+            ctx.rerender();
+          } else {
+            const rec = new SR();
+            rec.lang = LANG() === 'en' ? 'en-US' : LANG() === 'zh' ? 'zh-CN' : 'vi-VN';
+            rec.continuous = true;
+            rec.interimResults = true;
+            let base = vc.transcript ? vc.transcript + ' ' : '';
+            rec.onresult = (ev) => {
+              let txt = '';
+              for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript + ' ';
+              vc.transcript = (base + txt).trim();
+              const ta = document.getElementById('cmp-vc-ta');
+              if (ta) ta.value = vc.transcript;
+            };
+            rec.onerror = () => {
+              vc.recording = false;
+              vc.status = LANG() === 'en' ? 'Mic error or permission denied.' : 'Không truy cập được micro.';
+              if (vc.recTimer) { clearInterval(vc.recTimer); vc.recTimer = null; }
+              ctx.rerender();
+            };
+            rec.onend = () => {
+              vc.recording = false;
+              if (vc.recTimer) { clearInterval(vc.recTimer); vc.recTimer = null; }
+              ctx.rerender();
+            };
+            vc.recObj = rec;
+            vc.recording = true;
+            vc.countdown = 15;
+            rec.start();
+            vc.recTimer = setInterval(() => {
+              vc.countdown -= 1;
+              if (vc.countdown <= 0) { try { rec.stop(); } catch (_e) {} }
+              else ctx.rerender();
+            }, 1000);
+            ctx.rerender();
+          }
+          return true;
+        }
+        if (t.closest('#cmp-vc-local')) {
+          vc.preview = localParseVoice(vc.transcript);
+          vc.source = LANG() === 'en' ? 'Local parser' : 'Tách tại máy';
+          vc.status = vc.preview.length ? '' : (LANG() === 'en' ? 'Enter a sentence first.' : 'Hãy nói hoặc gõ câu trước.');
+          ctx.rerender();
+          return true;
+        }
+        if (t.closest('#cmp-vc-ai')) {
+          if (!vc.transcript.trim()) {
+            vc.status = LANG() === 'en' ? 'Speak or type something first.' : 'Hãy nói hoặc gõ nội dung trước.';
+            ctx.rerender();
+            return true;
+          }
+          vc.busy = true;
+          vc.status = '';
+          ctx.rerender();
+          const parentNode = (typeof find === 'function' && typeof S !== 'undefined' && S && S.root) ? (find(S.root, sel) || S.root) : null;
+          fetch('/api/ai/voice-branches', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              transcript: vc.transcript,
+              lang: LANG(),
+              today: todayIso(),
+              parentTitle: parentNode ? parentNode.t : '',
+            }),
+          })
+            .then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }))
+            .then(({ ok, status, data }) => {
+              vc.busy = false;
+              if (ok && Array.isArray(data.branches)) {
+                vc.preview = data.branches;
+                vc.source = 'Gemini AI';
+                vc.status = data.branches.length ? '' : (LANG() === 'en' ? 'No branches found.' : 'Chưa tách được nhánh nào.');
+              } else if (status === 503) {
+                vc.status = LANG() === 'en'
+                  ? 'Server AI key is not set. Use “Quick split (local)” right next to it.'
+                  : 'Chưa cấu hình AI trên máy chủ — bạn có thể bấm “Tách nhanh (không cần AI)” bên cạnh.';
+              } else {
+                vc.status = data.message || (LANG() === 'en' ? 'AI request failed.' : 'Không gọi được AI lúc này.');
+              }
+              ctx.rerender();
+            })
+            .catch(() => {
+              vc.busy = false;
+              vc.status = LANG() === 'en' ? 'Network error calling AI.' : 'Lỗi mạng khi gọi AI.';
+              ctx.rerender();
+            });
+          return true;
+        }
+        const vcRm = t.closest('[data-vc-rm]');
+        if (vcRm) { vc.preview.splice(Number(vcRm.dataset.vcRm), 1); ctx.rerender(); return true; }
+        if (t.closest('#cmp-vc-add')) {
+          if (!vc.preview.length || typeof S === 'undefined' || !S || !S.root) return true;
+          const target = (typeof find === 'function' ? find(S.root, sel) : null) || S.root;
+          if (typeof snap === 'function') snap();
+          target.c = Array.isArray(target.c) ? target.c : [];
+          vc.preview.forEach((b) => {
+            if (!b.text || !b.text.trim()) return;
+            const node = typeof N === 'function' ? N(b.text.trim()) : { id: 'n' + Date.now() + Math.floor(Math.random() * 999), t: b.text.trim(), c: [] };
+            if (b.note) node.note = b.note;
+            if (b.dueDate) node.due = b.dueDate;
+            target.c.push(node);
+            updateNodeMeta(node.id, { createdAt: Date.now(), touchedAt: Date.now(), due: b.dueDate || '', energy: b.energy || 'med' });
+          });
+          if (typeof save === 'function') save();
+          if (typeof render === 'function') render();
+          vc.preview = [];
+          vc.transcript = '';
+          vc.status = LANG() === 'en' ? 'Added to mind map!' : 'Đã thêm nhánh mới vào sơ đồ!';
+          const fresh = collectFullTree(160);
+          tree.list = fresh.list;
+          tree.byId = fresh.byId;
+          syncTreeMeta(tree);
+          ctx.rerender();
+          return true;
+        }
+
+        // Energy
+        const enf = t.closest('[data-en-f]');
+        if (enf) {
+          en.filter = enf.dataset.enF;
+          if (LIVE.energyFilter !== 'all') {
+            LIVE.energyFilter = en.filter;
+            showLiveEnergyBar();
+            applyLiveCanvasEffects();
+          }
+          ctx.rerender();
+          return true;
+        }
+        const ens = t.closest('[data-en-set]');
+        if (ens) {
+          const [nid, val] = ens.dataset.enSet.split('|');
+          updateNodeMeta(nid, { energy: val, touchedAt: Date.now() });
+          meta[nid].energy = val;
+          applyLiveCanvasEffects();
+          ctx.rerender();
+          return true;
+        }
+        if (t.closest('#cmp-en-apply')) {
+          LIVE.energyFilter = LIVE.energyFilter === 'all' ? (en.filter === 'all' ? 'low' : en.filter) : 'all';
+          en.filter = LIVE.energyFilter;
+          showLiveEnergyBar();
+          applyLiveCanvasEffects();
+          ctx.rerender();
+          return true;
+        }
+
+        return false;
+      };
+
+      return { render, bind, handleClick, stopTimers: stopProTimers, cleanup };
+    },
+  };
+
+  // Hook window.cmSync safely for persistent live canvas effects
+  function hookCanvas() {
+    injectProStyles();
+    const prev = window.cmSync;
+    window.cmSync = function () {
+      if (typeof prev === 'function') { try { prev.apply(this, arguments); } catch (_e) {} }
+      applyLiveCanvasEffects();
+      positionFocusBadge();
+    };
+    window.addEventListener('resize', positionFocusBadge);
+    window.addEventListener('wheel', () => requestAnimationFrame(positionFocusBadge), { passive: true });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && LIVE.focusNodeId) stopPomodoro(); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hookCanvas);
+  else hookCanvas();
+})();

@@ -1289,6 +1289,7 @@
         hasImg: Boolean(node.img && String(node.img).trim()),
         isTask: Boolean(node.chk),
         isDone: Boolean(node.done),
+        due: /^\d{4}-\d{2}-\d{2}$/.test(String(node.due || '')) ? String(node.due) : '',
         parentId: parent ? parent.id : null,
         depth,
         childrenIds: [],
@@ -1367,13 +1368,26 @@
     const clearTimers = () => {
       if (timerId) { clearTimeout(timerId); timerId = null; }
       if (pulseRaf) { cancelAnimationFrame(pulseRaf); pulseRaf = null; }
+      if (pro && pro.stopTimers) pro.stopTimers();
     };
 
     const close = () => {
       clearTimers();
+      if (pro && pro.cleanup) pro.cleanup();
       ov.classList.remove('open');
       window.removeEventListener('keydown', onKey);
     };
+
+    let pro = null;
+    const proTabs = (C.labPro && typeof C.labPro.getTabs === 'function') ? C.labPro.getTabs() : {};
+    const allTabs = { ...L.tabs, ...proTabs };
+    if (C.labPro && typeof C.labPro.createSession === 'function') {
+      pro = C.labPro.createSession(tree, {
+        rerender: () => renderBody(),
+        close,
+        getTab: () => tab,
+      });
+    }
 
     const onKey = (e) => {
       if (e.key === 'Escape') close();
@@ -2355,7 +2369,8 @@
     function renderBody() {
       const body = ov.querySelector('.cml-body');
       if (!body) return;
-      if (tree.list.length < 3 && tab !== 'stats') {
+      const allowSmall = tab === 'stats' || tab === 'voice' || tab === 'decay' || tab === 'energy' || tab === 'urgency' || tab === 'pomodoro' || tab === 'timetravel';
+      if (tree.list.length < 3 && !allowSmall) {
         body.innerHTML = `
           <div class="cml-empty">
             <h4>${esc(L.emptyTitle)}</h4>
@@ -2363,6 +2378,11 @@
             ${typeof C.openAiWeb === 'function' ? `<button type="button" class="cml-btn pri" id="cml-open-ai">${esc(L.emptyAi)}</button>` : ''}
           </div>
         `;
+        return;
+      }
+      if (pro && proTabs[tab]) {
+        body.innerHTML = pro.render(tab);
+        pro.bind(body, tab);
         return;
       }
       if (tab === 'chain') body.innerHTML = renderChain();
@@ -2424,7 +2444,7 @@
             <button type="button" class="cml-btn ghost" data-cml-close>✕</button>
           </div>
           <div class="cml-tabs">
-            ${Object.entries(L.tabs).map(([k, lbl]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-cml-tab="${k}">${esc(lbl)}</button>`).join('')}
+            ${Object.entries(allTabs).map(([k, lbl]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-cml-tab="${k}">${esc(lbl)}</button>`).join('')}
           </div>
           <div class="cml-body"></div>
         </div>
@@ -2449,6 +2469,7 @@
         renderBody();
         return;
       }
+      if (pro && proTabs[tab] && pro.handleClick(t, tab)) return;
 
       // Chain actions
       const cmode = t.closest('[data-cmode]');
