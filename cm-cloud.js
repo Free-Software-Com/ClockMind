@@ -153,6 +153,7 @@ let googleProvider = null;
 let currentUser = null;
 let authReady = false;
 let syncing = false;
+let manualSyncing = false;
 let pendingSync = false;
 let syncStatus = { cls: '', msg: TXT.ready };
 let stats = { maps: 0, projects: 0, lastSync: 0 };
@@ -826,17 +827,12 @@ async function handleLocalDeleteMap(rawId) {
     saveMeta(currentUser.uid, meta);
     stats.maps = Math.max(0, stats.maps - 1);
     saveLastSync(Date.now());
-    setStatus('ok', TXT.deletedMap);
-    renderUI();
   } catch (err) {
     if (isQuotaError(err)) {
       setStatus('err', TXT.quotaErr);
-      notifyToast(TXT.quotaErr);
     } else {
       console.error('Cloud map delete failed (will retry on next sync):', err);
-      setStatus('err', TXT.syncErr);
     }
-    renderUI();
   } finally {
     deletingMapIds.delete(id);
   }
@@ -875,24 +871,20 @@ async function handleLocalDeleteProject(rawId) {
     saveMeta(currentUser.uid, meta);
     stats.projects = Math.max(0, stats.projects - 1);
     saveLastSync(Date.now());
-    setStatus('ok', TXT.deletedProj);
-    renderUI();
   } catch (err) {
     if (isQuotaError(err)) {
       setStatus('err', TXT.quotaErr);
-      notifyToast(TXT.quotaErr);
     } else {
       console.error('Cloud project delete failed (will retry on next sync):', err);
-      setStatus('err', TXT.syncErr);
     }
-    renderUI();
   } finally {
     deletingProjIds.delete(id);
   }
 }
 
 // ---- Full 2-Way Reconciliation (With Deletion Tombstones & Known-ID Tracking) ----
-async function syncAll(mode = 'merge') {
+async function syncAll(mode = 'merge', opts = {}) {
+  const silent = Boolean(opts && opts.silent);
   if (!authReady || !currentUser || !db) return;
   if (syncing) {
     pendingSync = true;
@@ -904,9 +896,12 @@ async function syncAll(mode = 'merge') {
   const user = currentUser;
   const uid = user.uid;
   syncing = true;
+  manualSyncing = !silent;
   pendingSync = false;
-  setStatus('', TXT.syncing);
-  renderUI();
+  if (!silent) {
+    setStatus('', TXT.syncing);
+    renderUI();
+  }
 
   let mapsUp = 0;
   let mapsDown = 0;
@@ -1205,21 +1200,25 @@ async function syncAll(mode = 'merge') {
     }
 
     const msg = TXT.doneSync(mapsUp, mapsDown, projUp, projDown, removed, skipped);
-    setStatus('ok', msg);
-    if (mapsUp + mapsDown + projUp + projDown + removed > 0 || skipped > 0) {
-      notifyToast(msg);
+    if (!silent) {
+      setStatus('ok', msg);
+      if (mapsUp + mapsDown + projUp + projDown + removed > 0 || skipped > 0) {
+        notifyToast(msg);
+      }
     }
   } catch (err) {
     if (isQuotaError(err)) {
       setStatus('err', TXT.quotaErr);
-      notifyToast(TXT.quotaErr);
+      if (!silent) notifyToast(TXT.quotaErr);
     } else {
-      setStatus('err', TXT.syncErr);
       console.error('ClockMind Cloud Sync error:', err);
+      if (!silent) setStatus('err', TXT.syncErr);
     }
   } finally {
     syncing = false;
-    renderUI();
+    manualSyncing = false;
+    if (!silent) renderUI();
+    else if (overlayEl && overlayEl.classList.contains('open')) renderModal();
     if (pendingSync && authReady && currentUser && getAutoSync()) {
       pendingSync = false;
       scheduleAutoSync(500);
@@ -1304,13 +1303,12 @@ function startLiveListeners(user) {
         if (activeUpdated && activeId && typeof br.reloadActiveDoc === 'function') {
           br.reloadActiveDoc(activeId);
         }
-        renderUI();
+        if (overlayEl && overlayEl.classList.contains('open')) renderModal();
       }
     },
     (err) => {
       if (isQuotaError(err)) {
         setStatus('err', TXT.quotaErr);
-        renderUI();
       } else {
         console.error('Live maps listener error:', err);
       }
@@ -1371,13 +1369,12 @@ function startLiveListeners(user) {
         window.__CMX.setProjects([...map.values()]);
         stats.projects = Object.keys(meta.knownProjs).length;
         saveLastSync(Date.now());
-        renderUI();
+        if (overlayEl && overlayEl.classList.contains('open')) renderModal();
       }
     },
     (err) => {
       if (isQuotaError(err)) {
         setStatus('err', TXT.quotaErr);
-        renderUI();
       } else {
         console.error('Live projects listener error:', err);
       }
@@ -1397,7 +1394,7 @@ function scheduleAutoSync(customDelayMs) {
   autoTimer = setTimeout(() => {
     autoTimer = null;
     lastAutoRun = Date.now();
-    syncAll('merge');
+    syncAll('merge', { silent: true });
   }, waitMs);
 }
 
@@ -1515,7 +1512,7 @@ function renderModal() {
             <div class="cmc-profile-name">${escHtml(user.displayName || 'ClockMind User')}</div>
             <div class="cmc-profile-email">${escHtml(user.email || '')}</div>
           </div>
-          <span class="cmc-dot ${syncing ? 'syncing' : syncStatus.cls === 'err' ? 'err' : ''}"></span>
+          <span class="cmc-dot ${manualSyncing ? 'syncing' : syncStatus.cls === 'err' ? 'err' : ''}"></span>
         </div>
         <div class="cmc-stats">
           <div class="cmc-stat"><b>${stats.maps}</b><span>${escHtml(TXT.mapsLbl)}</span></div>
@@ -1527,10 +1524,10 @@ function renderModal() {
           <input type="checkbox" id="cmc-auto-chk" ${autoOn ? 'checked' : ''}>
         </label>
         <div class="cmc-actions">
-          <button type="button" class="btn p" id="cmc-sync-merge" ${syncing ? 'disabled' : ''}>🔄 ${escHtml(TXT.syncNow)}</button>
+          <button type="button" class="btn p" id="cmc-sync-merge" ${manualSyncing ? 'disabled' : ''}>🔄 ${escHtml(TXT.syncNow)}</button>
           <div class="cmc-actions-2">
-            <button type="button" class="btn" id="cmc-sync-push" ${syncing ? 'disabled' : ''}>⬆ ${escHtml(TXT.pushAll)}</button>
-            <button type="button" class="btn" id="cmc-sync-pull" ${syncing ? 'disabled' : ''}>⬇ ${escHtml(TXT.pullAll)}</button>
+            <button type="button" class="btn" id="cmc-sync-push" ${manualSyncing ? 'disabled' : ''}>⬆ ${escHtml(TXT.pushAll)}</button>
+            <button type="button" class="btn" id="cmc-sync-pull" ${manualSyncing ? 'disabled' : ''}>⬇ ${escHtml(TXT.pullAll)}</button>
           </div>
         </div>
         <p class="cmc-note">${escHtml(TXT.lastSync)} <b>${escHtml(fmtTime(stats.lastSync))}</b><br>${escHtml(TXT.imgNote)}</p>
@@ -1549,11 +1546,11 @@ function renderModal() {
   const so = overlayEl.querySelector('#cmc-signout-btn');
   if (so) so.onclick = handleSignOut;
   const sm = overlayEl.querySelector('#cmc-sync-merge');
-  if (sm) sm.onclick = () => syncAll('merge');
+  if (sm) sm.onclick = () => syncAll('merge', { silent: false });
   const sp = overlayEl.querySelector('#cmc-sync-push');
-  if (sp) sp.onclick = () => syncAll('push');
+  if (sp) sp.onclick = () => syncAll('push', { silent: false });
   const sl = overlayEl.querySelector('#cmc-sync-pull');
-  if (sl) sl.onclick = () => syncAll('pull');
+  if (sl) sl.onclick = () => syncAll('pull', { silent: false });
   const ac = overlayEl.querySelector('#cmc-auto-chk');
   if (ac) ac.onchange = () => setAutoSync(ac.checked);
 }
@@ -1575,7 +1572,7 @@ function mountButtons() {
     if (currentUser) {
       hb.classList.add('signed-in');
       const short = (currentUser.displayName || currentUser.email || '').split(/[@ ]/)[0].slice(0, 14);
-      hb.innerHTML = `${avatarHtml(currentUser)}<span>${escHtml(short)}</span><span class="cmc-dot ${syncing ? 'syncing' : syncStatus.cls === 'err' ? 'err' : ''}"></span>`;
+      hb.innerHTML = `${avatarHtml(currentUser)}<span>${escHtml(short)}</span><span class="cmc-dot ${manualSyncing ? 'syncing' : syncStatus.cls === 'err' ? 'err' : ''}"></span>`;
     } else {
       hb.classList.remove('signed-in');
       hb.innerHTML = `☁️ <span>${escHtml(TXT.btnOut)}</span>`;
@@ -1597,7 +1594,7 @@ function mountButtons() {
       else bar.appendChild(bb);
     }
     if (currentUser) {
-      bb.innerHTML = `<span class="cmc-dot ${syncing ? 'syncing' : syncStatus.cls === 'err' ? 'err' : ''}"></span><span>${escHtml(TXT.btnBar)}</span>`;
+      bb.innerHTML = `<span class="cmc-dot ${manualSyncing ? 'syncing' : syncStatus.cls === 'err' ? 'err' : ''}"></span><span>${escHtml(TXT.btnBar)}</span>`;
     } else {
       bb.innerHTML = `☁️`;
     }
@@ -1665,7 +1662,7 @@ async function initFirebase() {
         stats.projects = Object.keys(meta.knownProjs).length;
         renderUI();
         if (getAutoSync()) {
-          await syncAll('merge');
+          await syncAll('merge', { silent: true });
           if (currentUser && currentUser.uid === user.uid && getAutoSync()) {
             startLiveListeners(user);
           }
