@@ -1139,13 +1139,67 @@
       // 8. Fact-check state
       const fc = {
         scope: (typeof sel !== 'undefined' && tree.byId[sel]) ? 'selected' : 'all', // selected | branch | all | custom
+        engine: 'auto', // 'auto' (Wikipedia + on-device AI if ready) | 'wiki' | 'gemini'
         customText: '',
         busy: false,
         error: '',
+        usedEngine: '',
         checkedAt: '',
         results: [], // [{ id, origText, status, verdict, explanation, suggestedText, freshIdeas, applied, addedIdeas: {} }]
         sources: [],
       };
+
+      async function tryDeviceNanoRefine(items, wikiResults, lang) {
+        try {
+          const api = window.LanguageModel || (window.ai && window.ai.languageModel);
+          if (!api || typeof api.create !== 'function') return null;
+          if (typeof api.availability === 'function') {
+            const avail = await api.availability();
+            if (avail !== 'available' && avail !== 'readily') return null;
+          } else if (typeof api.capabilities === 'function') {
+            const cap = await api.capabilities();
+            if (!cap || cap.available !== 'readily') return null;
+          }
+          const langName = lang === 'en' ? 'English' : lang === 'zh' ? 'Simplified Chinese' : 'Vietnamese';
+          const session = await api.create({
+            systemPrompt: `You verify short mind-map notes using ONLY the provided Wikipedia evidence. Respond strictly in JSON in ${langName}.`,
+          });
+          try {
+            const evMap = new Map(wikiResults.map((w) => [w.id, w]));
+            const payload = items.map((it) => {
+              const ev = evMap.get(it.id) || {};
+              return {
+                id: it.id,
+                text: it.text,
+                previouslyVerifiedCorrect: it.previouslyVerifiedCorrect,
+                wikiTitle: ev.pageTitle || '',
+                wikiEvidence: ev.evidence || '',
+                wikiTopics: ev.freshIdeas || [],
+              };
+            });
+            const prompt = [
+              `Write explanations, suggestedText, and freshIdeas strictly in ${langName}.`,
+              `For each item, return JSON: {"results":[{"id":"","status":"correct|incorrect|outdated|unchanged_correct","verdict":"","explanation":"","suggestedText":"","freshIdeas":[]}]}`,
+              `If wrong vs wikiEvidence -> "incorrect" with concise suggestedText.`,
+              `If outdated -> "outdated" with updated suggestedText.`,
+              `If accurate and previouslyVerifiedCorrect=true -> "unchanged_correct" with 2-3 freshIdeas.`,
+              `Else -> "correct" with short confirmation and 1-2 freshIdeas.`,
+              `Data: ${JSON.stringify(payload)}`,
+            ].join('\n');
+            const out = await session.prompt(prompt);
+            const txt = String(out || '').trim();
+            const fenced = txt.match(/```(?:json)?\s*([\s\S]*?)```/i);
+            const jsonStr = fenced ? fenced[1].trim() : txt.slice(txt.indexOf('{'), txt.lastIndexOf('}') + 1);
+            const parsed = JSON.parse(jsonStr);
+            if (!Array.isArray(parsed.results) || !parsed.results.length) return null;
+            return parsed.results;
+          } finally {
+            if (session && typeof session.destroy === 'function') session.destroy();
+          }
+        } catch (_e) {
+          return null;
+        }
+      }
 
       const stopProTimers = () => {
         if (tt.timer) { clearInterval(tt.timer); tt.timer = null; tt.playing = false; }
@@ -1594,7 +1648,7 @@
       function fcStatusMeta(status) {
         const lg = LANG();
         if (status === 'incorrect') return { cls: 'st-incorrect', card: 'is-incorrect', glyph: '✕', lbl: lg === 'en' ? 'Needs correction' : lg === 'zh' ? '需要修正' : 'Cần sửa' };
-        if (status === 'outdated') return { cls: 'st-outdated', card: 'is-outdated', glyph: '▲', lbl: lg === 'en' ? 'Outdated' : lg === 'zh' ? 'Cần cập nhật' : 'Cần cập nhật' };
+        if (status === 'outdated') return { cls: 'st-outdated', card: 'is-outdated', glyph: '▲', lbl: lg === 'en' ? 'Outdated' : lg === 'zh' ? '需更新' : 'Cần cập nhật' };
         if (status === 'unchanged_correct') return { cls: 'st-unchanged_correct', card: 'is-unchanged_correct', glyph: '✓', lbl: lg === 'en' ? 'Still accurate — Fresh ideas' : lg === 'zh' ? '依然正确 — 新建议' : 'Đúng như cũ — Gợi ý mới' };
         return { cls: 'st-correct', card: 'is-correct', glyph: '✓', lbl: lg === 'en' ? 'Accurate' : lg === 'zh' ? '准确' : 'Chính xác' };
       }
@@ -1604,8 +1658,14 @@
         const { map: hist } = getMapFcHistory();
         const prevCount = tree.list.filter((n) => hist[n.id] && (hist[n.id].status === 'correct' || hist[n.id].status === 'unchanged_correct')).length;
         const selNode = (typeof sel !== 'undefined' && tree.byId[sel]) ? tree.byId[sel] : null;
+        const hasDeviceAi = Boolean(window.LanguageModel || (window.ai && window.ai.languageModel));
         const counts = { correct: 0, unchanged_correct: 0, outdated: 0, incorrect: 0 };
         fc.results.forEach((r) => { if (counts[r.status] != null) counts[r.status] += 1; });
+        const engineLbl = fc.usedEngine === 'nano+wiki'
+          ? (lg === 'en' ? 'On-device AI + Wikipedia' : lg === 'zh' ? '本地 AI + 维基百科' : 'AI cục bộ trên máy + Wikipedia')
+          : fc.usedEngine === 'gemini'
+            ? 'Gemini AI (Google Search)'
+            : (lg === 'en' ? 'Wikipedia (No API key)' : lg === 'zh' ? '维基百科（免 API 密钥）' : 'Wikipedia (Không cần API key)');
         return `
           <div class="cml-pane" style="max-width:920px">
             <div class="cml-toolbar">
@@ -1615,30 +1675,37 @@
                 <button type="button" class="${fc.scope === 'all' ? 'on' : ''}" data-fc-scope="all">${lg === 'en' ? 'Whole map' : lg === 'zh' ? '整张导图' : 'Toàn bộ sơ đồ'}</button>
                 <button type="button" class="${fc.scope === 'custom' ? 'on' : ''}" data-fc-scope="custom">${lg === 'en' ? 'Custom text' : lg === 'zh' ? '自定义文本' : 'Tự nhập'}</button>
               </div>
-              <button type="button" class="cml-btn pri" id="cmp-fc-run" ${fc.busy ? 'disabled' : ''}>
-                ${fc.busy ? (lg === 'en' ? 'Checking web…' : lg === 'zh' ? '核查中…' : 'Đang kiểm chứng…') : (lg === 'en' ? 'Verify now' : lg === 'zh' ? '立即核查' : 'Kiểm chứng ngay')}
-              </button>
+              <div class="cml-row-btns" style="align-items:center">
+                <select id="cmp-fc-engine" class="cml-input" aria-label="Engine">
+                  <option value="auto" ${fc.engine === 'auto' ? 'selected' : ''}>${lg === 'en' ? 'Free (Wikipedia + Local AI)' : lg === 'zh' ? '免费（维基 + 本地 AI）' : 'Miễn phí (Wikipedia + AI cục bộ)'}</option>
+                  <option value="wiki" ${fc.engine === 'wiki' ? 'selected' : ''}>${lg === 'en' ? 'Wikipedia only (No key)' : lg === 'zh' ? '仅维基百科（免密钥）' : 'Chỉ Wikipedia (Không cần key)'}</option>
+                  <option value="gemini" ${fc.engine === 'gemini' ? 'selected' : ''}>Gemini AI (Search)</option>
+                </select>
+                <button type="button" class="cml-btn pri" id="cmp-fc-run" ${fc.busy ? 'disabled' : ''}>
+                  ${fc.busy ? (lg === 'en' ? 'Checking…' : lg === 'zh' ? '核查中…' : 'Đang kiểm chứng…') : (lg === 'en' ? 'Verify now' : lg === 'zh' ? '立即核查' : 'Kiểm chứng ngay')}
+                </button>
+              </div>
             </div>
             <p class="cml-hint">
               ${lg === 'en'
-                ? `Checks facts against live web search. Wrong items get a 1-click fix; items still accurate as before get fresh new ideas.`
+                ? `No API key needed in Free mode: verifies directly against live Wikipedia${hasDeviceAi ? ' and refines with on-device Chrome AI' : ''}. Mismatches offer a 1-click fix; unchanged accurate notes get fresh sub-branch ideas.`
                 : lg === 'zh'
-                  ? `结合实时网页搜索核查内容：错误项给出修改建议，与之前一样正确的项则推荐新思路。`
-                  : `Đối chiếu trực tiếp bằng tìm kiếm web: mục sai/cũ sẽ gợi ý sửa 1 chạm; mục đúng như cũ sẽ đề xuất ý tưởng mới.`}
+                  ? `免费模式无需 API 密钥：直接对比实时维基百科${hasDeviceAi ? '并结合浏览器本地 AI 推理' : ''}。不一致项支持一键修正，依然正确的节点会推荐新子分支。`
+                  : `Chế độ Miễn phí không cần API key: đối chiếu trực tiếp Wikipedia${hasDeviceAi ? ' kết hợp AI cục bộ trên thiết bị' : ''}. Mục sai/cũ có gợi ý sửa 1 chạm; mục đúng như cũ sẽ gợi ý nhánh con mới.`}
               ${selNode && fc.scope === 'selected' ? ` <b>(${esc(selNode.t || selNode.title)})</b>` : ''}
               ${prevCount ? ` · <span class="cml-num">${lg === 'en' ? `${prevCount} verified earlier` : lg === 'zh' ? `已核查 ${prevCount} 项` : `Đã từng xác nhận đúng ${prevCount} ô`}</span>` : ''}
             </p>
             ${fc.scope === 'custom' ? `
-              <textarea class="cmp-ta" id="cmp-fc-ta" placeholder="${lg === 'en' ? 'Enter one claim per line to verify…' : lg === 'zh' ? '每行输入一条要核查的内容…' : 'Mỗi dòng 1 ý cần kiểm chứng (ví dụ: Số dân Việt Nam hiện nay là 85 triệu người)…'}">${esc(fc.customText)}</textarea>
+              <textarea class="cmp-ta" id="cmp-fc-ta" placeholder="${lg === 'en' ? 'Enter one claim per line to verify…' : lg === 'zh' ? '每行输入一条要核查的内容…' : 'Mỗi dòng 1 ý cần kiểm chứng (ví dụ: Việt Nam có 65 tỉnh thành)…'}">${esc(fc.customText)}</textarea>
             ` : ''}
             ${fc.error ? `<div class="cmp-fc-err">${esc(fc.error)}</div>` : ''}
             ${fc.results.length ? `
               <div class="cmp-fc-sum">
                 <span style="color:#059669">✓ ${counts.correct} ${lg === 'en' ? 'accurate' : lg === 'zh' ? '准确' : 'chính xác'}</span>
-                <span style="color:var(--acc,#2563eb)">✓ ${counts.unchanged_correct} ${lg === 'en' ? 'still accurate' : lg === 'zh' ? 'đúng như cũ' : 'đúng như cũ'}</span>
+                <span style="color:var(--acc,#2563eb)">✓ ${counts.unchanged_correct} ${lg === 'en' ? 'still accurate' : lg === 'zh' ? '依然正确' : 'đúng như cũ'}</span>
                 <span style="color:#b45309">▲ ${counts.outdated} ${lg === 'en' ? 'outdated' : lg === 'zh' ? '需更新' : 'cần cập nhật'}</span>
                 <span style="color:#dc2626">✕ ${counts.incorrect} ${lg === 'en' ? 'needs fix' : lg === 'zh' ? '需修正' : 'cần sửa'}</span>
-                ${fc.checkedAt ? `<span class="cml-hint" style="margin-left:auto">${esc(fc.checkedAt)}</span>` : ''}
+                <span class="cml-hint" style="margin-left:auto">${esc(engineLbl)}${fc.checkedAt ? ` · ${esc(fc.checkedAt)}` : ''}</span>
               </div>
               <div class="cmp-fc-list">
                 ${fc.results.map((r, i) => {
@@ -1875,6 +1942,9 @@
         const fcTa = body.querySelector('#cmp-fc-ta');
         if (fcTa) fcTa.oninput = () => { fc.customText = fcTa.value; };
 
+        const fcEng = body.querySelector('#cmp-fc-engine');
+        if (fcEng) fcEng.onchange = () => { fc.engine = fcEng.value; fc.error = ''; ctx.rerender(); };
+
         body.querySelectorAll('[data-vc-t]').forEach((el) => {
           el.oninput = () => { vc.preview[Number(el.dataset.vcT)].text = el.value; };
         });
@@ -1904,59 +1974,84 @@
           }
           fc.busy = true;
           fc.error = '';
+          fc.usedEngine = '';
           fc.results = [];
           fc.sources = [];
           ctx.rerender();
-          fetch('/api/ai/fact-check', {
+
+          const applyFactResults = (itemsList, rawResults, rawSources, checkedAt, engineName) => {
+            const byId = new Map(itemsList.map((x) => [x.id, x]));
+            const { all, map: hist } = getMapFcHistory();
+            let dirtyHist = false;
+            fc.checkedAt = checkedAt || todayIso();
+            fc.usedEngine = engineName;
+            fc.sources = Array.isArray(rawSources)
+              ? rawSources.map((s) => ({ url: safeHref(s.url), title: String(s.title || '').trim() })).filter((s) => s.url)
+              : [];
+            fc.results = rawResults.map((r) => {
+              const orig = byId.get(r.id);
+              const status = ['correct', 'incorrect', 'outdated', 'unchanged_correct'].includes(r.status) ? r.status : 'correct';
+              if (orig && !orig.isCustom) {
+                hist[orig.id] = {
+                  status,
+                  checkedText: orig.text,
+                  checkedAt: fc.checkedAt,
+                };
+                dirtyHist = true;
+              }
+              return {
+                id: r.id,
+                status,
+                verdict: String(r.verdict || '').trim(),
+                explanation: String(r.explanation || '').trim(),
+                suggestedText: String(r.suggestedText || '').trim(),
+                freshIdeas: Array.isArray(r.freshIdeas) ? r.freshIdeas.filter(Boolean).slice(0, 4) : [],
+                origText: orig ? orig.text : r.id,
+                isCustom: orig ? orig.isCustom : true,
+                applied: false,
+                addedIdeas: {},
+              };
+            });
+            if (dirtyHist) saveFcHistory(all);
+          };
+
+          const payloadItems = items.map(({ id, text, note, path, previouslyVerifiedCorrect }) => ({
+            id, text, note, path, previouslyVerifiedCorrect,
+          }));
+          const endpoint = fc.engine === 'gemini' ? '/api/ai/fact-check' : '/api/local/fact-check';
+
+          fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              items: items.map(({ id, text, note, path, previouslyVerifiedCorrect }) => ({
-                id, text, note, path, previouslyVerifiedCorrect,
-              })),
+              items: payloadItems,
               lang: LANG(),
               today: todayIso(),
             }),
           })
             .then(async (r) => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }))
-            .then(({ ok, status, data }) => {
-              fc.busy = false;
+            .then(async ({ ok, status, data }) => {
               if (ok && Array.isArray(data.results)) {
-                const byId = new Map(items.map((x) => [x.id, x]));
-                const { all, map: hist } = getMapFcHistory();
-                let dirtyHist = false;
-                fc.checkedAt = data.checkedAt || todayIso();
-                fc.sources = Array.isArray(data.sources)
-                  ? data.sources.map((s) => ({ url: safeHref(s.url), title: String(s.title || '').trim() })).filter((s) => s.url)
-                  : [];
-                fc.results = data.results.map((r) => {
-                  const orig = byId.get(r.id);
-                  if (orig && !orig.isCustom) {
-                    hist[orig.id] = {
-                      status: r.status,
-                      checkedText: orig.text,
-                      checkedAt: fc.checkedAt,
-                    };
-                    dirtyHist = true;
+                let finalResults = data.results;
+                let used = fc.engine === 'gemini' ? 'gemini' : 'wiki';
+                if (fc.engine === 'auto') {
+                  const nanoRes = await tryDeviceNanoRefine(items, data.results, LANG());
+                  if (nanoRes && nanoRes.length) {
+                    finalResults = nanoRes;
+                    used = 'nano+wiki';
                   }
-                  return {
-                    ...r,
-                    origText: orig ? orig.text : r.id,
-                    isCustom: orig ? orig.isCustom : true,
-                    applied: false,
-                    addedIdeas: {},
-                  };
-                });
-                if (dirtyHist) saveFcHistory(all);
-              } else if (status === 503) {
+                }
+                applyFactResults(items, finalResults, data.sources, data.checkedAt, used);
+              } else if (status === 503 && fc.engine === 'gemini') {
                 fc.error = LANG() === 'en'
-                  ? 'Server AI key is not configured yet, so live web fact-checking is unavailable.'
+                  ? 'Server AI key is not set. Switch the dropdown to “Free (Wikipedia + Local AI)” to verify with no API key.'
                   : LANG() === 'zh'
-                    ? '服务器未配置 AI 密钥，暂无法进行联网核查。'
-                    : 'Máy chủ chưa cấu hình khóa AI nên chưa thể kiểm chứng web trực tiếp.';
+                    ? '服务器未配置 AI 密钥。请切换为「免费（维基 + 本地 AI）」免密钥核查。'
+                    : 'Máy chủ chưa cấu hình khóa AI — hãy chọn chế độ “Miễn phí (Wikipedia + AI cục bộ)” để kiểm chứng không cần API key.';
               } else {
                 fc.error = data.message || (LANG() === 'en' ? 'Fact-check request failed.' : LANG() === 'zh' ? '核查请求失败。' : 'Không kiểm chứng được lúc này, hãy thử lại.');
               }
+              fc.busy = false;
               ctx.rerender();
             })
             .catch(() => {

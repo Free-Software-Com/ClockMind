@@ -893,6 +893,8 @@
       /* ===== SCROLLABLE STUDY GAME PANES ===== */
       .cml-pane {
         flex: 1;
+        min-width: 0;
+        max-width: 100%;
         min-height: 0;
         overflow-y: auto;
         padding: 18px 22px 24px;
@@ -1425,7 +1427,9 @@
 
     let pro = null;
     const proTabs = (C.labPro && typeof C.labPro.getTabs === 'function') ? C.labPro.getTabs() : {};
-    const allTabs = { ...L.tabs, ...proTabs };
+    const allTabs = {};
+    if (proTabs.factcheck) allTabs.factcheck = proTabs.factcheck;
+    Object.assign(allTabs, L.tabs, proTabs);
     if (C.labPro && typeof C.labPro.createSession === 'function') {
       pro = C.labPro.createSession(tree, {
         rerender: () => renderBody(),
@@ -2494,6 +2498,10 @@
           <div class="cml-body"></div>
         </div>
       `;
+      const activeBtn = ov.querySelector('[data-cml-tab].on');
+      if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+        try { activeBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' }); } catch (_e) {}
+      }
       renderBody();
     }
 
@@ -2693,7 +2701,7 @@
     b.innerHTML = `<svg class="cm-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span>${esc(L.btnLab)}</span>`;
     b.addEventListener('click', (e) => {
       e.stopPropagation();
-      openLabModal('chain');
+      openLabModal('factcheck');
     });
     const aiBtn = document.getElementById('cmx-btn-aiweb');
     if (aiBtn && aiBtn.parentNode === bar) {

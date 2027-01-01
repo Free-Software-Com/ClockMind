@@ -459,6 +459,317 @@ app.post('/api/ai/fact-check', async (req, res) => {
   }
 });
 
+// ---- Zero-API-Key Fact-Check (Live Wikipedia Search + Sections Grounding) ----
+const WIKI_SKIP_SECTIONS = /^(tham khảo|chú thích|xem thêm|liên kết ngoài|nguồn|thư mục|ghi chú|mục lục|references|see also|external links|notes|further reading|bibliography|sources|参考文献|参见|外部链接|注释|参考资料|延伸阅读)$/i;
+
+const normSearch = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/[^a-z0-9\u4e00-\u9fff\s.%]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const STOP_WORDS = new Set([
+  'la', 'cua', 'co', 'va', 'trong', 'cho', 'voi', 'mot', 'nhung', 'cac', 'nay', 'do', 'duoc', 'den',
+  'tu', 'khi', 'o', 'tai', 'nhu', 've', 'theo', 'tren', 'duoi', 'sau', 'truoc', 'khong', 'hien',
+  'nay', 'ngay', 'nam', 'khoang', 'hon', 'nhat', 'rat', 'se', 'da', 'dang', 'the', 'is', 'are',
+  'was', 'were', 'of', 'in', 'to', 'for', 'and', 'or', 'a', 'an', 'on', 'at', 'by', 'with', 'from',
+  'as', 'be', 'has', 'have', 'that', 'this', 'currently', 'about', 'around', 'over', 'more', 'than',
+]);
+
+function extractTokens(text) {
+  return Array.from(
+    new Set(
+      normSearch(text)
+        .split(' ')
+        .filter((t) => t.length >= 2 && !STOP_WORDS.has(t) && !/^\d+$/.test(t))
+    )
+  );
+}
+
+const WORD_NUM_MAP = [
+  ['mười hai|twelve', '12'],
+  ['mười một|eleven', '11'],
+  ['mười|ten', '10'],
+  ['chín|nine', '9'],
+  ['tám|eight', '8'],
+  ['bảy|seven', '7'],
+  ['sáu|six', '6'],
+  ['năm|five', '5'],
+  ['bốn|tư|four', '4'],
+  ['ba|three', '3'],
+  ['hai|two', '2'],
+  ['một|one', '1'],
+];
+
+function extractNumbersWithUnits(text) {
+  let s = String(text || '');
+  const unitPat = '(?:tỉnh|thành phố|triệu|tỷ|tỉ|nghìn|ngàn|quốc gia|nước|châu lục|hành tinh|countries|provinces|states|planets|continents)';
+  WORD_NUM_MAP.forEach(([words, digit]) => {
+    s = s.replace(new RegExp(`(^|[\\s,(])(?:${words})\\s+(?=${unitPat})`, 'gi'), `$1${digit} `);
+  });
+  const out = [];
+  const re = /(\d+(?:[.,]\d+)?)\s*(tỉnh|thành phố|triệu|tỷ|tỉ|nghìn|ngàn|km²|km2|km|m|kg|g|năm|tháng|ngày|%|phần trăm|quốc gia|nước|người|châu lục|hành tinh|million|billion|thousand|percent|countries|provinces|states|planets|continents|people|years|亿|万|个|省|年|人)?/gi;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const rawNum = m[1].replace(',', '.');
+    const val = Number(rawNum);
+    if (!Number.isFinite(val)) continue;
+    const unitRaw = normSearch(m[2] || '').replace('ti', 'ty').replace('ngan', 'nghin').replace('phan tram', '%').replace('km2', 'km');
+    out.push({ raw: m[1], val, unit: unitRaw, full: m[0].trim() });
+  }
+  return out;
+}
+
+function splitSentences(text) {
+  return String(text || '')
+    .split(/(?<=[.!?。！？])\s+/)
+    .map((x) => x.replace(/\s+/g, ' ').trim())
+    .filter((x) => x.length >= 18);
+}
+
+async function wikiJson(url, timeoutMs = 6500) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, {
+      headers: { 'User-Agent': 'ClockMind/1.0 (local fact-check)' },
+      signal: ctrl.signal,
+    });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (_e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifyItemWithWikipedia(item, lang, todayIso) {
+  const host = lang === 'en' ? 'en.wikipedia.org' : lang === 'zh' ? 'zh.wikipedia.org' : 'vi.wikipedia.org';
+  const currentYear = Number(todayIso.slice(0, 4)) || 2027;
+  const queryClean = String(item.text || '')
+    .replace(/\b\d+(?:[.,]\d+)?\b/g, ' ')
+    .replace(/[()[\]{}"'?!:;,.]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120) || item.text.slice(0, 120);
+
+  const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(queryClean)}&format=json&srlimit=3`;
+  const searchData = await wikiJson(searchUrl);
+  const hits = (searchData && searchData.query && Array.isArray(searchData.query.search))
+    ? searchData.query.search
+    : [];
+
+  if (!hits.length) {
+    const msg = lang === 'en'
+      ? 'No directly matching Wikipedia article was found. Try phrasing with the main topic name.'
+      : lang === 'zh'
+        ? '未在维基百科找到直接匹配的词条，建议简化为核心主题词后重试。'
+        : 'Chưa tìm thấy bài viết Wikipedia khớp trực tiếp. Bạn có thể ghi rõ tên chủ đề chính để đối chiếu tốt hơn.';
+    return {
+      id: item.id,
+      status: item.previouslyVerifiedCorrect ? 'unchanged_correct' : 'correct',
+      verdict: lang === 'en' ? 'Unverified topic' : lang === 'zh' ? '待补充来源' : 'Chưa có bài đối chiếu',
+      explanation: msg,
+      suggestedText: '',
+      freshIdeas: [],
+      evidence: '',
+      pageTitle: '',
+      pageUrl: '',
+    };
+  }
+
+  const topTitle = hits[0].title;
+  const detailUrl = `https://${host}/w/api.php?action=query&prop=extracts|info&exintro=1&explaintext=1&inprop=url&redirects=1&titles=${encodeURIComponent(topTitle)}&format=json`;
+  const secUrl = `https://${host}/w/api.php?action=parse&page=${encodeURIComponent(topTitle)}&prop=sections&format=json`;
+  const [detailData, secData] = await Promise.all([wikiJson(detailUrl), wikiJson(secUrl)]);
+
+  const pages = detailData && detailData.query && detailData.query.pages ? Object.values(detailData.query.pages) : [];
+  const page = pages[0] || {};
+  const pageTitle = String(page.title || topTitle);
+  const pageUrl = String(page.fullurl || `https://${host}/wiki/${encodeURIComponent(pageTitle.replace(/\s+/g, '_'))}`);
+  const extract = String(page.extract || '').trim();
+  const sentences = splitSentences(extract);
+
+  // Harvest real sub-branch ideas from Wikipedia section titles + secondary hits
+  const rawSections = secData && secData.parse && Array.isArray(secData.parse.sections)
+    ? secData.parse.sections.map((s) => String(s.line || '').replace(/<[^>]*>/g, '').trim())
+    : [];
+  const sectionIdeas = rawSections
+    .filter((s) => s.length >= 3 && s.length <= 48 && !WIKI_SKIP_SECTIONS.test(s))
+    .slice(0, 4);
+  const relatedHitIdeas = hits.slice(1).map((h) => String(h.title || '').trim()).filter((t) => t && t !== pageTitle);
+  const freshPool = Array.from(new Set([...sectionIdeas, ...relatedHitIdeas])).slice(0, 3);
+
+  // Score best matching sentence(s)
+  const qTokens = extractTokens(item.text);
+  const claimNums = extractNumbersWithUnits(item.text);
+  let bestSent = sentences[0] || '';
+  let bestScore = -1;
+  for (const s of sentences) {
+    const sn = normSearch(s);
+    let score = 0;
+    for (const tk of qTokens) if (sn.includes(tk)) score += 2;
+    const sNums = extractNumbersWithUnits(s);
+    for (const cn of claimNums) {
+      if (cn.unit && sNums.some((x) => x.unit === cn.unit)) score += 5;
+      if (sNums.some((x) => x.val === cn.val)) score += 2;
+    }
+    if (score > bestScore) { bestScore = score; bestSent = s; }
+  }
+
+  // Check for numeric / year conflicts against best sentence & full intro
+  let status = 'correct';
+  let suggestedText = '';
+  let explanation = '';
+  let verdict = '';
+
+  let conflict = null;
+  for (const cn of claimNums) {
+    const isYear = cn.val >= 1500 && cn.val <= currentYear + 5 && cn.raw.length === 4;
+    if (!cn.unit && !isYear) continue;
+    const candidateSents = sentences.filter((s) => {
+      const nums = extractNumbersWithUnits(s);
+      return isYear
+        ? nums.some((x) => x.raw.length === 4 && x.val >= 1500 && x.val <= currentYear + 5)
+        : nums.some((x) => x.unit && x.unit === cn.unit);
+    });
+    if (!candidateSents.length) continue;
+    const allMatches = candidateSents.flatMap((s) => extractNumbersWithUnits(s).filter((x) => (isYear ? (x.raw.length === 4 && x.val >= 1500 && x.val <= currentYear + 5) : x.unit === cn.unit)));
+    const exactMatch = allMatches.some((x) => {
+      if (isYear) return x.val === cn.val;
+      return Math.abs(x.val - cn.val) <= Math.max(0.5, cn.val * 0.03);
+    });
+    if (!exactMatch && allMatches.length) {
+      bestSent = candidateSents[0];
+      conflict = { claim: cn, ref: allMatches[0], isYear };
+      break;
+    }
+  }
+
+  const mentionsCurrent = /(hiện nay|hiện tại|mới nhất|now|currently|latest|目前|现在)/i.test(item.text);
+  const oldYear = claimNums.find((cn) => cn.val >= 1990 && cn.val <= currentYear - 4 && cn.raw.length === 4);
+
+  if (conflict) {
+    const outdatedHint = conflict.isYear || /(trước đây|từ năm|sáp nhập|cũ|hiện nay|formerly|previously|updated|since)/i.test(bestSent);
+    status = outdatedHint ? 'outdated' : 'incorrect';
+    const reClaim = new RegExp(`\\b${conflict.claim.raw.replace('.', '\\.')}\\b`);
+    if (reClaim.test(item.text)) {
+      suggestedText = item.text.replace(reClaim, conflict.ref.raw);
+    }
+    const shortEv = bestSent.length > 210 ? bestSent.slice(0, 207) + '…' : bestSent;
+    verdict = status === 'outdated'
+      ? (lang === 'en' ? 'May be outdated' : lang === 'zh' ? '可能已过时' : 'Có thể cần cập nhật')
+      : (lang === 'en' ? 'Number mismatch' : lang === 'zh' ? '数据不一致' : 'Số liệu chưa khớp');
+    explanation = lang === 'en'
+      ? `Your note mentions “${conflict.claim.full}”, while Wikipedia (${pageTitle}) states “${conflict.ref.full}”: ${shortEv}`
+      : lang === 'zh'
+        ? `你的内容提到「${conflict.claim.full}」，而维基百科（${pageTitle}）记载为「${conflict.ref.full}」：${shortEv}`
+        : `Nội dung của bạn ghi “${conflict.claim.full}”, nhưng Wikipedia (${pageTitle}) ghi “${conflict.ref.full}”: ${shortEv}`;
+  } else if (mentionsCurrent && oldYear) {
+    status = 'outdated';
+    verdict = lang === 'en' ? 'Outdated year' : lang === 'zh' ? '年份偏旧' : 'Năm có thể đã cũ';
+    const shortEv = bestSent.length > 200 ? bestSent.slice(0, 197) + '…' : bestSent;
+    explanation = lang === 'en'
+      ? `Your note says “current” with year ${oldYear.raw}. Latest context from Wikipedia (${pageTitle}): ${shortEv}`
+      : lang === 'zh'
+        ? `你的内容包含「目前」和年份 ${oldYear.raw}。维基百科（${pageTitle}）参考信息：${shortEv}`
+        : `Ý này dùng từ hiện tại nhưng ghi năm ${oldYear.raw}. Thông tin tham chiếu mới nhất trên Wikipedia (${pageTitle}): ${shortEv}`;
+  } else if (item.previouslyVerifiedCorrect) {
+    status = 'unchanged_correct';
+    verdict = lang === 'en' ? 'Still accurate' : lang === 'zh' ? '依然正确' : 'Đúng như cũ';
+    const shortEv = bestSent.length > 180 ? bestSent.slice(0, 177) + '…' : bestSent;
+    explanation = lang === 'en'
+      ? `Still consistent with Wikipedia (${pageTitle})${shortEv ? `: ${shortEv}` : '.'} Here are fresh sub-branches you can expand:`
+      : lang === 'zh'
+        ? `依然与维基百科（${pageTitle}）一致${shortEv ? `：${shortEv}` : '。'} 以下是可补充的新方向：`
+        : `Vẫn khớp với Wikipedia (${pageTitle})${shortEv ? `: ${shortEv}` : '.'} Bạn có thể bổ sung các nhánh mới từ bài viết:`;
+  } else {
+    status = 'correct';
+    verdict = lang === 'en' ? 'Consistent' : lang === 'zh' ? '信息相符' : 'Khớp thông tin';
+    const shortEv = bestSent.length > 200 ? bestSent.slice(0, 197) + '…' : bestSent;
+    explanation = lang === 'en'
+      ? `Matches Wikipedia (${pageTitle})${shortEv ? `: ${shortEv}` : '.'}`
+      : lang === 'zh'
+        ? `与维基百科（${pageTitle}）相符${shortEv ? `：${shortEv}` : '。'}`
+        : `Khớp với Wikipedia (${pageTitle})${shortEv ? `: ${shortEv}` : '.'}`;
+  }
+
+  return {
+    id: item.id,
+    status,
+    verdict,
+    explanation,
+    suggestedText,
+    freshIdeas: status === 'unchanged_correct' ? freshPool : freshPool.slice(0, 2),
+    evidence: bestSent.slice(0, 520),
+    pageTitle,
+    pageUrl,
+  };
+}
+
+app.post('/api/local/fact-check', async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const lang = ['vi', 'en', 'zh'].includes(body.lang) ? body.lang : 'vi';
+    const todayIso = /^\d{4}-\d{2}-\d{2}$/.test(String(body.today || ''))
+      ? String(body.today)
+      : new Date().toISOString().slice(0, 10);
+    const rawItems = Array.isArray(body.items) ? body.items : [];
+    const items = rawItems
+      .map((it, idx) => ({
+        id: String(it && it.id != null ? it.id : `item-${idx}`).slice(0, 120),
+        text: String((it && it.text) || '').replace(/\s+/g, ' ').trim().slice(0, 280),
+        note: String((it && it.note) || '').replace(/\s+/g, ' ').trim().slice(0, 400),
+        path: String((it && it.path) || '').replace(/\s+/g, ' ').trim().slice(0, 240),
+        previouslyVerifiedCorrect: Boolean(it && it.previouslyVerifiedCorrect),
+      }))
+      .filter((it) => it.text)
+      .slice(0, 10);
+
+    if (!items.length) {
+      return res.status(400).json({ error: 'EMPTY_ITEMS', message: 'No items provided.' });
+    }
+
+    // Run polite bounded concurrency (3 at a time)
+    const results = new Array(items.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(3, items.length) }, async () => {
+      while (cursor < items.length) {
+        const i = cursor++;
+        results[i] = await verifyItemWithWikipedia(items[i], lang, todayIso);
+      }
+    });
+    await Promise.all(workers);
+
+    const seen = new Set();
+    const sources = [];
+    for (const r of results) {
+      if (r && r.pageUrl && !seen.has(r.pageUrl)) {
+        seen.add(r.pageUrl);
+        sources.push({ url: r.pageUrl, title: `${r.pageTitle} (Wikipedia)` });
+      }
+    }
+
+    return res.json({
+      source: 'wikipedia',
+      checkedAt: todayIso,
+      results,
+      sources,
+    });
+  } catch (err) {
+    console.error('Local Wikipedia fact-check error:', err);
+    return res.status(502).json({
+      error: 'WIKI_ERROR',
+      message: err && err.message ? String(err.message) : 'Wikipedia verification failed.',
+    });
+  }
+});
+
 app.use(express.static(__dirname, {
   extensions: ['html'],
   index: 'index.html',
