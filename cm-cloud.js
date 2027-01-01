@@ -16,6 +16,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  onSnapshot,
   query,
   where,
   limit,
@@ -35,6 +36,9 @@ const VALID_LAYOUTS = new Set(['both', 'right', 'left', 'down', 'up', 'fish', 't
 const VALID_EDGES = new Set(['curve', 'elbow', 'line']);
 const AUTO_SYNC_KEY = 'cm-cloud-auto-v1';
 const LAST_SYNC_KEY = 'cm-cloud-last-v1';
+const META_KEY_PREFIX = 'cm-cloud-meta-v1:';
+const TOMBSTONE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const UPD_TOLERANCE_MS = 250;
 
 const LANG = (typeof window !== 'undefined' && ['vi', 'en', 'zh'].includes(window.__LANG))
   ? window.__LANG
@@ -52,7 +56,7 @@ const TXT = {
     syncNow: 'Đồng bộ ngay (2 chiều)',
     pushAll: 'Đẩy máy → Cloud',
     pullAll: 'Tải Cloud → máy',
-    autoSync: 'Tự động đồng bộ khi lưu (sau vài giây)',
+    autoSync: 'Tự động đồng bộ khi lưu / xóa (trực tiếp)',
     mapsLbl: 'Sơ đồ đã đồng bộ',
     projLbl: 'Project đã đồng bộ',
     ready: 'Sẵn sàng đồng bộ. Dữ liệu cục bộ luôn được giữ an toàn.',
@@ -65,10 +69,14 @@ const TXT = {
     setBtn: 'Quản lý',
     lastSync: 'Lần đồng bộ gần nhất:',
     never: 'Chưa đồng bộ',
-    doneSync: (u, d, pU, pD, sk) =>
-      `Đồng bộ xong: ↑${u} sơ đồ · ↓${d} sơ đồ · ↑${pU} project · ↓${pD} project` + (sk ? ` (bỏ qua ${sk} mục quá lớn)` : ''),
+    doneSync: (u, d, pU, pD, rm, sk) =>
+      `Đồng bộ xong: ↑${u} · ↓${d} sơ đồ · ↑${pU} · ↓${pD} project`
+      + (rm ? ` · đã xóa ${rm}` : '')
+      + (sk ? ` (bỏ qua ${sk} mục quá lớn)` : ''),
     defaultMap: 'Sơ đồ',
     syncErr: 'Đồng bộ gặp lỗi. Hãy thử lại sau.',
+    deletedMap: 'Đã xóa sơ đồ trên Cloud.',
+    deletedProj: 'Đã xóa Project trên Cloud.',
   },
   en: {
     btnOut: 'Account',
@@ -81,7 +89,7 @@ const TXT = {
     syncNow: 'Sync now (2-way)',
     pushAll: 'Push Local → Cloud',
     pullAll: 'Pull Cloud → Local',
-    autoSync: 'Auto-sync after saving (debounced)',
+    autoSync: 'Auto-sync changes & deletes (real-time)',
     mapsLbl: 'Synced maps',
     projLbl: 'Synced projects',
     ready: 'Ready to sync. Local data is always kept safe.',
@@ -94,10 +102,14 @@ const TXT = {
     setBtn: 'Manage',
     lastSync: 'Last sync:',
     never: 'Never synced',
-    doneSync: (u, d, pU, pD, sk) =>
-      `Sync complete: ↑${u} maps · ↓${d} maps · ↑${pU} projects · ↓${pD} projects` + (sk ? ` (skipped ${sk} oversized)` : ''),
+    doneSync: (u, d, pU, pD, rm, sk) =>
+      `Sync complete: ↑${u} · ↓${d} maps · ↑${pU} · ↓${pD} projects`
+      + (rm ? ` · deleted ${rm}` : '')
+      + (sk ? ` (skipped ${sk} oversized)` : ''),
     defaultMap: 'Mind Map',
     syncErr: 'Sync encountered an error. Please try again later.',
+    deletedMap: 'Deleted map from Cloud.',
+    deletedProj: 'Deleted project from Cloud.',
   },
   zh: {
     btnOut: '账号',
@@ -110,7 +122,7 @@ const TXT = {
     syncNow: '立即双向同步',
     pushAll: '本地 → 云端',
     pullAll: '云端 → 本地',
-    autoSync: '保存后自动同步（防抖）',
+    autoSync: '自动实时同步修改与删除',
     mapsLbl: '已同步导图',
     projLbl: '已同步项目',
     ready: '已就绪。本地数据始终安全保留。',
@@ -123,10 +135,14 @@ const TXT = {
     setBtn: '管理',
     lastSync: '上次同步：',
     never: '尚未同步',
-    doneSync: (u, d, pU, pD, sk) =>
-      `同步完成：↑${u} 导图 · ↓${d} 导图 · ↑${pU} 项目 · ↓${pD} 项目` + (sk ? `（跳过 ${sk} 个过大文档）` : ''),
+    doneSync: (u, d, pU, pD, rm, sk) =>
+      `同步完成：↑${u} · ↓${d} 导图 · ↑${pU} · ↓${pD} 项目`
+      + (rm ? ` · 已删除 ${rm}` : '')
+      + (sk ? `（跳过 ${sk} 个过大文档）` : ''),
     defaultMap: '导图',
     syncErr: '同步出错，请稍后重试。',
+    deletedMap: '已从云端删除导图。',
+    deletedProj: '已从云端删除项目。',
   },
 }[LANG];
 
@@ -137,10 +153,17 @@ let googleProvider = null;
 let currentUser = null;
 let authReady = false;
 let syncing = false;
+let pendingSync = false;
 let syncStatus = { cls: '', msg: TXT.ready };
 let stats = { maps: 0, projects: 0, lastSync: 0 };
 let autoTimer = null;
 let lastAutoRun = 0;
+let unsubMaps = null;
+let unsubProjs = null;
+let mapsFirstSnap = true;
+let projsFirstSnap = true;
+const deletingMapIds = new Set();
+const deletingProjIds = new Set();
 
 function getAutoSync() {
   try {
@@ -153,6 +176,12 @@ function getAutoSync() {
 
 function setAutoSync(on) {
   try { localStorage.setItem(AUTO_SYNC_KEY, on ? '1' : '0'); } catch {}
+  if (on && currentUser) {
+    startLiveListeners(currentUser);
+    scheduleAutoSync(400);
+  } else if (!on) {
+    stopLiveListeners();
+  }
 }
 
 function loadLastSync() {
@@ -167,6 +196,52 @@ function loadLastSync() {
 function saveLastSync(ts) {
   stats.lastSync = ts;
   try { localStorage.setItem(LAST_SYNC_KEY, String(ts)); } catch {}
+}
+
+// ---- Per-User Sync Metadata (Known IDs + Tombstones) ----
+function emptyMeta() {
+  return { knownMaps: {}, knownProjs: {}, delMaps: {}, delProjs: {} };
+}
+
+function metaKey(uid) {
+  return `${META_KEY_PREFIX}${uid || 'anon'}`;
+}
+
+function loadMeta(uid) {
+  if (!uid) return emptyMeta();
+  try {
+    const raw = JSON.parse(localStorage.getItem(metaKey(uid)) || 'null');
+    if (!raw || typeof raw !== 'object') return emptyMeta();
+    const now = Date.now();
+    const prune = (obj) => {
+      const out = {};
+      if (!obj || typeof obj !== 'object') return out;
+      for (const [k, v] of Object.entries(obj)) {
+        const ts = Number(v) || 0;
+        if (ts > 0 && now - ts < TOMBSTONE_TTL_MS) out[k] = ts;
+      }
+      return out;
+    };
+    const keep = (obj) => {
+      const out = {};
+      if (!obj || typeof obj !== 'object') return out;
+      for (const [k, v] of Object.entries(obj)) out[k] = Number(v) || 1;
+      return out;
+    };
+    return {
+      knownMaps: keep(raw.knownMaps),
+      knownProjs: keep(raw.knownProjs),
+      delMaps: prune(raw.delMaps),
+      delProjs: prune(raw.delProjs),
+    };
+  } catch {
+    return emptyMeta();
+  }
+}
+
+function saveMeta(uid, meta) {
+  if (!uid) return;
+  try { localStorage.setItem(metaKey(uid), JSON.stringify(meta)); } catch {}
 }
 
 function handleFirestoreError(error, operationType, path) {
@@ -188,6 +263,17 @@ function handleFirestoreError(error, operationType, path) {
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+function isNotFoundError(err) {
+  const code = err && err.code ? String(err.code) : '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return code === 'not-found' || msg.includes('not-found') || msg.includes('No document to update');
+}
+
+function isQuotaError(err) {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return msg.includes('Quota exceeded');
 }
 
 async function testConnection() {
@@ -230,7 +316,19 @@ function bridge() {
   return window.__cmCloudBridge || null;
 }
 
-// ---- Native Firestore Tree <-> Flat List Serialization (NO JSON.stringify!) ----
+function getTrashSafeIdSet() {
+  const br = bridge();
+  const out = new Set();
+  if (br && typeof br.getTrashIds === 'function') {
+    try {
+      const list = br.getTrashIds();
+      if (Array.isArray(list)) list.forEach((id) => out.add(safeId(id, 'd')));
+    } catch {}
+  }
+  return out;
+}
+
+// ---- Native Firestore Tree <-> Flat List Serialization ----
 const NODE_PRIMITIVE_KEYS = ['col', 'note', 'url', 'lb', 'fs', 'b', 'i', 'u', 'tc', 'sh', 'cw', 'ch', 'el', 'ey', 'rot', 'imp', 'pd', 'ta', 'va', 'fit', 'lhm', 'ls'];
 
 function flattenTree(root) {
@@ -424,12 +522,8 @@ async function upsertProfile(user) {
       });
     }
   } catch (err) {
-    handleFirestoreError(err, snapSafeOp(err), path);
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
-}
-
-function snapSafeOp() {
-  return OperationType.WRITE;
 }
 
 async function uploadMap(user, idxEntry, localDoc) {
@@ -461,7 +555,6 @@ async function uploadMap(user, idxEntry, localDoc) {
   const activeSheet = sheetsRaw[activeIdx] || sheetsRaw[0];
   const activeNodes = flattenTree(activeSheet.root);
 
-  // Pre-build sheets and verify size <= 850KB before mutating Firestore
   const sheetPayloads = [];
   for (let i = 0; i < sheetsRaw.length; i++) {
     const sh = sheetsRaw[i] || {};
@@ -504,6 +597,7 @@ async function uploadMap(user, idxEntry, localDoc) {
     handleFirestoreError(err, OperationType.GET, mapPath);
   }
 
+  const clientUpdatedAt = Math.max(0, Math.floor(Number(idxEntry.upd) || Date.now()));
   const metaFields = {
     name: clampStr(idxEntry.name || activeSheet.root?.t || TXT.defaultMap, 200),
     layout: sanitizeLayout(activeSheet.layout),
@@ -511,7 +605,7 @@ async function uploadMap(user, idxEntry, localDoc) {
     nodeCount: Math.min(5000, activeNodes.length),
     sheetCount: Math.min(50, Math.max(1, sheetPayloads.length)),
     activeSheetIndex: activeIdx,
-    clientUpdatedAt: Math.max(0, Math.floor(Number(idxEntry.upd) || Date.now())),
+    clientUpdatedAt,
     updatedAt: serverTimestamp(),
   };
 
@@ -530,7 +624,6 @@ async function uploadMap(user, idxEntry, localDoc) {
     handleFirestoreError(err, existingMap.exists() ? OperationType.UPDATE : OperationType.CREATE, mapPath);
   }
 
-  // Upsert each sheet in subcollection
   for (let i = 0; i < sheetPayloads.length; i++) {
     const sheetId = `s${i}`;
     const shPath = `${mapPath}/sheets/${sheetId}`;
@@ -557,7 +650,6 @@ async function uploadMap(user, idxEntry, localDoc) {
     }
   }
 
-  // Clean up removed trailing sheets if sheet count shrank
   try {
     const shCol = collection(db, 'users', user.uid, 'maps', mapId, 'sheets');
     const shSnap = await getDocs(query(shCol, where('ownerId', '==', user.uid), limit(50)));
@@ -571,7 +663,36 @@ async function uploadMap(user, idxEntry, localDoc) {
     handleFirestoreError(err, OperationType.LIST, `${mapPath}/sheets`);
   }
 
-  return { skipped: false };
+  return { skipped: false, clientUpdatedAt };
+}
+
+async function deleteMapFromCloud(user, rawId) {
+  const mapId = safeId(rawId, 'd');
+  const mapPath = `users/${user.uid}/maps/${mapId}`;
+  const shPath = `${mapPath}/sheets`;
+
+  // Delete sheets subcollection first
+  try {
+    const shCol = collection(db, 'users', user.uid, 'maps', mapId, 'sheets');
+    const shSnap = await getDocs(query(shCol, where('ownerId', '==', user.uid), limit(50)));
+    for (const d of shSnap.docs) {
+      try {
+        await deleteDoc(d.ref);
+      } catch (err) {
+        if (!isNotFoundError(err)) handleFirestoreError(err, OperationType.DELETE, `${shPath}/${d.id}`);
+      }
+    }
+  } catch (err) {
+    if (!isNotFoundError(err)) handleFirestoreError(err, OperationType.LIST, shPath);
+  }
+
+  // Delete map document
+  const mapRef = doc(db, 'users', user.uid, 'maps', mapId);
+  try {
+    await deleteDoc(mapRef);
+  } catch (err) {
+    if (!isNotFoundError(err)) handleFirestoreError(err, OperationType.DELETE, mapPath);
+  }
 }
 
 async function downloadMap(user, cloudMeta, localDoc) {
@@ -607,7 +728,6 @@ async function downloadMap(user, cloudMeta, localDoc) {
     if (isFiniteNum(sh.vg)) obj.vg = sh.vg;
     if (sh.frame) obj.fr = { ...sh.frame };
     if (Array.isArray(sh.texts) && sh.texts.length) obj.texts = sh.texts.map((x) => ({ ...x }));
-    // Preserve local wallpaper image on active sheet if present
     if (localDoc?.S?.T?.img && !obj.T.img) obj.T.img = localDoc.S.T.img;
     return obj;
   });
@@ -643,13 +763,14 @@ async function uploadProject(user, proj) {
     handleFirestoreError(err, OperationType.GET, pPath);
   }
 
+  const clientUpdatedAt = Math.max(0, Math.floor(Number(proj.updatedAt || proj.createdAt) || Date.now()));
   const fields = {
     name: clampStr(proj.name || 'Project', 160),
     desc: clampStr(proj.desc || '', 600),
     color: clampStr(proj.color || '#2f6bff', 20),
     icon: clampStr(proj.icon || '📁', 16),
     docIds: Array.isArray(proj.docIds) ? proj.docIds.slice(0, 500).map((x) => safeId(x, 'd')) : [],
-    clientUpdatedAt: Math.max(0, Math.floor(Number(proj.updatedAt || proj.createdAt) || Date.now())),
+    clientUpdatedAt,
     updatedAt: serverTimestamp(),
   };
 
@@ -667,14 +788,123 @@ async function uploadProject(user, proj) {
   } catch (err) {
     handleFirestoreError(err, existingP.exists() ? OperationType.UPDATE : OperationType.CREATE, pPath);
   }
+  return clientUpdatedAt;
 }
 
+async function deleteProjectFromCloud(user, rawId) {
+  const projectId = safeId(rawId, 'p');
+  const pPath = `users/${user.uid}/projects/${projectId}`;
+  const pRef = doc(db, 'users', user.uid, 'projects', projectId);
+  try {
+    await deleteDoc(pRef);
+  } catch (err) {
+    if (!isNotFoundError(err)) handleFirestoreError(err, OperationType.DELETE, pPath);
+  }
+}
+
+// ---- Local Mutation Hooks (Called Immediately from app.html & cm-extras-ui.js) ----
+async function handleLocalDeleteMap(rawId) {
+  if (!rawId) return;
+  const id = safeId(rawId, 'd');
+  const now = Date.now();
+  if (currentUser) {
+    const meta = loadMeta(currentUser.uid);
+    meta.delMaps[id] = now;
+    delete meta.knownMaps[id];
+    saveMeta(currentUser.uid, meta);
+  }
+
+  if (!authReady || !currentUser || !db || !getAutoSync()) return;
+  if (deletingMapIds.has(id)) return;
+  deletingMapIds.add(id);
+  try {
+    await deleteMapFromCloud(currentUser, id);
+    const meta = loadMeta(currentUser.uid);
+    delete meta.knownMaps[id];
+    // Keep tombstone briefly (or rely on TTL) so stale tabs/requests never resurrect it
+    meta.delMaps[id] = now;
+    saveMeta(currentUser.uid, meta);
+    stats.maps = Math.max(0, stats.maps - 1);
+    saveLastSync(Date.now());
+    setStatus('ok', TXT.deletedMap);
+    renderUI();
+  } catch (err) {
+    if (isQuotaError(err)) {
+      setStatus('err', TXT.quotaErr);
+      notifyToast(TXT.quotaErr);
+    } else {
+      console.error('Cloud map delete failed (will retry on next sync):', err);
+      setStatus('err', TXT.syncErr);
+    }
+    renderUI();
+  } finally {
+    deletingMapIds.delete(id);
+  }
+}
+
+function handleLocalRestoreMap(rawId) {
+  if (!rawId) return;
+  const id = safeId(rawId, 'd');
+  if (currentUser) {
+    const meta = loadMeta(currentUser.uid);
+    delete meta.delMaps[id];
+    saveMeta(currentUser.uid, meta);
+  }
+  scheduleAutoSync(600);
+}
+
+async function handleLocalDeleteProject(rawId) {
+  if (!rawId) return;
+  const id = safeId(rawId, 'p');
+  const now = Date.now();
+  if (currentUser) {
+    const meta = loadMeta(currentUser.uid);
+    meta.delProjs[id] = now;
+    delete meta.knownProjs[id];
+    saveMeta(currentUser.uid, meta);
+  }
+
+  if (!authReady || !currentUser || !db || !getAutoSync()) return;
+  if (deletingProjIds.has(id)) return;
+  deletingProjIds.add(id);
+  try {
+    await deleteProjectFromCloud(currentUser, id);
+    const meta = loadMeta(currentUser.uid);
+    delete meta.knownProjs[id];
+    meta.delProjs[id] = now;
+    saveMeta(currentUser.uid, meta);
+    stats.projects = Math.max(0, stats.projects - 1);
+    saveLastSync(Date.now());
+    setStatus('ok', TXT.deletedProj);
+    renderUI();
+  } catch (err) {
+    if (isQuotaError(err)) {
+      setStatus('err', TXT.quotaErr);
+      notifyToast(TXT.quotaErr);
+    } else {
+      console.error('Cloud project delete failed (will retry on next sync):', err);
+      setStatus('err', TXT.syncErr);
+    }
+    renderUI();
+  } finally {
+    deletingProjIds.delete(id);
+  }
+}
+
+// ---- Full 2-Way Reconciliation (With Deletion Tombstones & Known-ID Tracking) ----
 async function syncAll(mode = 'merge') {
-  if (!authReady || !currentUser || syncing) return;
+  if (!authReady || !currentUser || !db) return;
+  if (syncing) {
+    pendingSync = true;
+    return;
+  }
   const br = bridge();
   if (!br) return;
 
+  const user = currentUser;
+  const uid = user.uid;
   syncing = true;
+  pendingSync = false;
   setStatus('', TXT.syncing);
   renderUI();
 
@@ -682,18 +912,21 @@ async function syncAll(mode = 'merge') {
   let mapsDown = 0;
   let projUp = 0;
   let projDown = 0;
+  let removed = 0;
   let skipped = 0;
 
   try {
-    // 1. Fetch cloud maps & projects (bounded with limit + ownerId filter)
-    const mapsPath = `users/${currentUser.uid}/maps`;
-    const projsPath = `users/${currentUser.uid}/projects`;
+    const meta = loadMeta(uid);
+    const trashIds = getTrashSafeIdSet();
+
+    const mapsPath = `users/${uid}/maps`;
+    const projsPath = `users/${uid}/projects`;
     let cloudMapsSnap;
     let cloudProjsSnap;
     try {
       [cloudMapsSnap, cloudProjsSnap] = await Promise.all([
-        getDocs(query(collection(db, mapsPath), where('ownerId', '==', currentUser.uid), limit(200))),
-        getDocs(query(collection(db, projsPath), where('ownerId', '==', currentUser.uid), limit(200))),
+        getDocs(query(collection(db, mapsPath), where('ownerId', '==', uid), limit(200))),
+        getDocs(query(collection(db, projsPath), where('ownerId', '==', uid), limit(200))),
       ]);
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, mapsPath);
@@ -711,10 +944,12 @@ async function syncAll(mode = 'merge') {
       if (data?.projectId) cloudProjs.set(data.projectId, data);
     });
 
-    // 2. Sync Mind Maps
+    // ---- Sync Mind Maps ----
     const localIdx = br.getIdx();
     const localMapById = new Map();
-    localIdx.forEach((e) => localMapById.set(safeId(e.id, 'd'), e));
+    localIdx.forEach((e) => {
+      if (e && e.id) localMapById.set(safeId(e.id, 'd'), e);
+    });
 
     const allMapIds = new Set([...localMapById.keys(), ...cloudMaps.keys()]);
     let localChanged = false;
@@ -726,30 +961,116 @@ async function syncAll(mode = 'merge') {
       const cld = cloudMaps.get(id);
       const locUpd = loc ? Number(loc.upd) || 0 : 0;
       const cldUpd = cld ? Number(cld.clientUpdatedAt) || 0 : 0;
+      const delAt = Number(meta.delMaps[id]) || 0;
+      const inTrash = trashIds.has(id);
+      const wasKnown = Object.prototype.hasOwnProperty.call(meta.knownMaps, id);
 
-      const shouldPush = (mode === 'push' && loc) || (mode === 'merge' && loc && (!cld || locUpd > cldUpd + 2000));
-      const shouldPull = (mode === 'pull' && cld) || (mode === 'merge' && cld && (!loc || cldUpd > locUpd + 2000));
-
-      if (shouldPush) {
-        const localDoc = br.readDoc(loc.id);
-        if (localDoc) {
-          const res = await uploadMap(currentUser, { ...loc, id }, localDoc);
-          if (res.skipped) skipped++;
-          else mapsUp++;
+      if (mode === 'push') {
+        if (loc) {
+          const localDoc = br.readDoc(loc.id);
+          if (localDoc) {
+            const res = await uploadMap(user, { ...loc, id }, localDoc);
+            if (res.skipped) skipped++;
+            else {
+              meta.knownMaps[id] = res.clientUpdatedAt || locUpd || Date.now();
+              delete meta.delMaps[id];
+              mapsUp++;
+            }
+          }
+        } else if (cld && (delAt > 0 || inTrash)) {
+          await deleteMapFromCloud(user, id);
+          delete meta.knownMaps[id];
+          removed++;
         }
-      } else if (shouldPull) {
-        const localDoc = loc ? br.readDoc(loc.id) : null;
-        const downloaded = await downloadMap(currentUser, cld, localDoc);
-        if (downloaded) {
-          br.upsertDoc(downloaded.entry, downloaded.docData);
-          localChanged = true;
-          mapsDown++;
-          if (activeId && safeId(activeId, 'd') === id) activeUpdated = true;
+        continue;
+      }
+
+      if (mode === 'pull') {
+        if (cld) {
+          const localDoc = loc ? br.readDoc(loc.id) : null;
+          const downloaded = await downloadMap(user, cld, localDoc);
+          if (downloaded) {
+            br.upsertDoc(downloaded.entry, downloaded.docData);
+            meta.knownMaps[id] = cldUpd || Date.now();
+            delete meta.delMaps[id];
+            localChanged = true;
+            mapsDown++;
+            if (activeId && safeId(activeId, 'd') === id) activeUpdated = true;
+          }
+        }
+        continue;
+      }
+
+      // Merge mode (with full 2-way deletion reconciliation)
+      if (!loc && cld) {
+        if (inTrash || delAt >= cldUpd) {
+          // Locally deleted / moved to trash -> delete from cloud (never resurrect!)
+          await deleteMapFromCloud(user, id);
+          delete meta.knownMaps[id];
+          removed++;
+        } else {
+          // Brand-new map from another device -> download locally
+          const downloaded = await downloadMap(user, cld, null);
+          if (downloaded) {
+            br.upsertDoc(downloaded.entry, downloaded.docData);
+            meta.knownMaps[id] = cldUpd || Date.now();
+            delete meta.delMaps[id];
+            localChanged = true;
+            mapsDown++;
+          }
+        }
+      } else if (loc && !cld) {
+        if (wasKnown) {
+          // Previously synced map disappeared from cloud -> deleted on another device!
+          if (typeof br.removeDocLocal === 'function' && br.removeDocLocal(loc.id)) {
+            localChanged = true;
+            removed++;
+          }
+          delete meta.knownMaps[id];
+        } else {
+          // Brand-new map created locally -> upload to cloud
+          const localDoc = br.readDoc(loc.id);
+          if (localDoc) {
+            const res = await uploadMap(user, { ...loc, id }, localDoc);
+            if (res.skipped) skipped++;
+            else {
+              meta.knownMaps[id] = res.clientUpdatedAt || locUpd || Date.now();
+              delete meta.delMaps[id];
+              mapsUp++;
+            }
+          }
+        }
+      } else if (loc && cld) {
+        if (locUpd > cldUpd + UPD_TOLERANCE_MS) {
+          const localDoc = br.readDoc(loc.id);
+          if (localDoc) {
+            const res = await uploadMap(user, { ...loc, id }, localDoc);
+            if (res.skipped) skipped++;
+            else {
+              meta.knownMaps[id] = res.clientUpdatedAt || locUpd || Date.now();
+              delete meta.delMaps[id];
+              mapsUp++;
+            }
+          }
+        } else if (cldUpd > locUpd + UPD_TOLERANCE_MS) {
+          const localDoc = br.readDoc(loc.id);
+          const downloaded = await downloadMap(user, cld, localDoc);
+          if (downloaded) {
+            br.upsertDoc(downloaded.entry, downloaded.docData);
+            meta.knownMaps[id] = cldUpd || Date.now();
+            delete meta.delMaps[id];
+            localChanged = true;
+            mapsDown++;
+            if (activeId && safeId(activeId, 'd') === id) activeUpdated = true;
+          }
+        } else {
+          meta.knownMaps[id] = Math.max(locUpd, cldUpd) || Date.now();
+          delete meta.delMaps[id];
         }
       }
     }
 
-    // 3. Sync Projects
+    // ---- Sync Projects ----
     const localProjects = window.__CMX?.getProjects ? window.__CMX.getProjects() : [];
     const localProjById = new Map();
     localProjects.forEach((p) => {
@@ -765,26 +1086,106 @@ async function syncAll(mode = 'merge') {
       const cld = cloudProjs.get(id);
       const locUpd = loc ? Number(loc.updatedAt || loc.createdAt) || 0 : 0;
       const cldUpd = cld ? Number(cld.clientUpdatedAt) || 0 : 0;
+      const delAt = Number(meta.delProjs[id]) || 0;
+      const wasKnown = Object.prototype.hasOwnProperty.call(meta.knownProjs, id);
 
-      if ((mode === 'push' && loc) || (mode === 'merge' && loc && (!cld || locUpd > cldUpd + 2000))) {
-        await uploadProject(currentUser, { ...loc, id });
-        mergedProjects.push({ ...loc, id });
-        projUp++;
-      } else if ((mode === 'pull' && cld) || (mode === 'merge' && cld && (!loc || cldUpd > locUpd + 2000))) {
-        mergedProjects.push({
-          id: cld.projectId,
-          name: cld.name,
-          desc: cld.desc || '',
-          color: cld.color || '#2f6bff',
-          icon: cld.icon || '📁',
-          docIds: Array.isArray(cld.docIds) ? cld.docIds.slice() : [],
-          createdAt: cld.clientUpdatedAt || Date.now(),
-          updatedAt: cld.clientUpdatedAt || Date.now(),
-        });
-        projChanged = true;
-        projDown++;
-      } else if (loc) {
-        mergedProjects.push(loc);
+      if (mode === 'push') {
+        if (loc) {
+          const pushedAt = await uploadProject(user, { ...loc, id });
+          meta.knownProjs[id] = pushedAt;
+          delete meta.delProjs[id];
+          mergedProjects.push({ ...loc, id, updatedAt: pushedAt });
+          projUp++;
+        } else if (cld && delAt > 0) {
+          await deleteProjectFromCloud(user, id);
+          delete meta.knownProjs[id];
+          removed++;
+        }
+        continue;
+      }
+
+      if (mode === 'pull') {
+        if (cld) {
+          mergedProjects.push({
+            id: cld.projectId,
+            name: cld.name,
+            desc: cld.desc || '',
+            color: cld.color || '#2f6bff',
+            icon: cld.icon || '📁',
+            docIds: Array.isArray(cld.docIds) ? cld.docIds.slice() : [],
+            createdAt: cld.clientUpdatedAt || Date.now(),
+            updatedAt: cld.clientUpdatedAt || Date.now(),
+          });
+          meta.knownProjs[id] = cldUpd || Date.now();
+          delete meta.delProjs[id];
+          projChanged = true;
+          projDown++;
+        }
+        continue;
+      }
+
+      // Merge mode (with full 2-way deletion reconciliation)
+      if (!loc && cld) {
+        if (delAt >= cldUpd) {
+          await deleteProjectFromCloud(user, id);
+          delete meta.knownProjs[id];
+          removed++;
+        } else {
+          mergedProjects.push({
+            id: cld.projectId,
+            name: cld.name,
+            desc: cld.desc || '',
+            color: cld.color || '#2f6bff',
+            icon: cld.icon || '📁',
+            docIds: Array.isArray(cld.docIds) ? cld.docIds.slice() : [],
+            createdAt: cld.clientUpdatedAt || Date.now(),
+            updatedAt: cld.clientUpdatedAt || Date.now(),
+          });
+          meta.knownProjs[id] = cldUpd || Date.now();
+          delete meta.delProjs[id];
+          projChanged = true;
+          projDown++;
+        }
+      } else if (loc && !cld) {
+        if (wasKnown) {
+          // Previously synced project disappeared from cloud -> deleted on another device!
+          delete meta.knownProjs[id];
+          projChanged = true;
+          removed++;
+        } else {
+          const pushedAt = await uploadProject(user, { ...loc, id });
+          meta.knownProjs[id] = pushedAt;
+          delete meta.delProjs[id];
+          mergedProjects.push({ ...loc, id, updatedAt: pushedAt });
+          projUp++;
+        }
+      } else if (loc && cld) {
+        if (locUpd > cldUpd + UPD_TOLERANCE_MS) {
+          const pushedAt = await uploadProject(user, { ...loc, id });
+          meta.knownProjs[id] = pushedAt;
+          delete meta.delProjs[id];
+          mergedProjects.push({ ...loc, id, updatedAt: pushedAt });
+          projUp++;
+        } else if (cldUpd > locUpd + UPD_TOLERANCE_MS) {
+          mergedProjects.push({
+            id: cld.projectId,
+            name: cld.name,
+            desc: cld.desc || '',
+            color: cld.color || '#2f6bff',
+            icon: cld.icon || '📁',
+            docIds: Array.isArray(cld.docIds) ? cld.docIds.slice() : [],
+            createdAt: cld.clientUpdatedAt || Date.now(),
+            updatedAt: cld.clientUpdatedAt || Date.now(),
+          });
+          meta.knownProjs[id] = cldUpd || Date.now();
+          delete meta.delProjs[id];
+          projChanged = true;
+          projDown++;
+        } else {
+          meta.knownProjs[id] = Math.max(locUpd, cldUpd) || Date.now();
+          delete meta.delProjs[id];
+          mergedProjects.push(loc);
+        }
       }
     }
 
@@ -792,24 +1193,24 @@ async function syncAll(mode = 'merge') {
       window.__CMX.setProjects(mergedProjects);
     }
 
-    await upsertProfile(currentUser);
+    saveMeta(uid, meta);
+    await upsertProfile(user);
     saveLastSync(Date.now());
-    stats.maps = Math.max(cloudMaps.size, allMapIds.size - skipped);
-    stats.projects = allProjIds.size;
+    stats.maps = Object.keys(meta.knownMaps).length;
+    stats.projects = Object.keys(meta.knownProjs).length;
 
     if (localChanged) br.refreshHome();
     if (activeUpdated && activeId && typeof br.reloadActiveDoc === 'function') {
       br.reloadActiveDoc(activeId);
     }
 
-    const msg = TXT.doneSync(mapsUp, mapsDown, projUp, projDown, skipped);
+    const msg = TXT.doneSync(mapsUp, mapsDown, projUp, projDown, removed, skipped);
     setStatus('ok', msg);
-    if (mapsUp + mapsDown + projUp + projDown > 0 || skipped > 0) {
+    if (mapsUp + mapsDown + projUp + projDown + removed > 0 || skipped > 0) {
       notifyToast(msg);
     }
   } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err);
-    if (raw.includes('Quota exceeded')) {
+    if (isQuotaError(err)) {
       setStatus('err', TXT.quotaErr);
       notifyToast(TXT.quotaErr);
     } else {
@@ -819,13 +1220,180 @@ async function syncAll(mode = 'merge') {
   } finally {
     syncing = false;
     renderUI();
+    if (pendingSync && authReady && currentUser && getAutoSync()) {
+      pendingSync = false;
+      scheduleAutoSync(500);
+    }
   }
 }
 
-function scheduleAutoSync() {
-  if (!authReady || !currentUser || !getAutoSync() || syncing) return;
+// ---- Real-Time Firestore Listeners (2 Bounded Collection Queries) ----
+function stopLiveListeners() {
+  if (unsubMaps) { try { unsubMaps(); } catch {} unsubMaps = null; }
+  if (unsubProjs) { try { unsubProjs(); } catch {} unsubProjs = null; }
+  mapsFirstSnap = true;
+  projsFirstSnap = true;
+}
+
+function startLiveListeners(user) {
+  stopLiveListeners();
+  if (!user || !db || !getAutoSync()) return;
+
+  const uid = user.uid;
+  const mapsPath = `users/${uid}/maps`;
+  const projsPath = `users/${uid}/projects`;
+
+  mapsFirstSnap = true;
+  unsubMaps = onSnapshot(
+    query(collection(db, mapsPath), where('ownerId', '==', uid), limit(200)),
+    async (snap) => {
+      if (mapsFirstSnap) { mapsFirstSnap = false; return; }
+      if (snap.metadata.hasPendingWrites) return;
+      if (syncing) { pendingSync = true; return; }
+      const br = bridge();
+      if (!br || !currentUser || currentUser.uid !== uid) return;
+
+      const meta = loadMeta(uid);
+      const localIdx = br.getIdx();
+      const localById = new Map();
+      localIdx.forEach((e) => { if (e && e.id) localById.set(safeId(e.id, 'd'), e); });
+      const activeId = br.getCurId();
+      let changed = false;
+      let activeUpdated = false;
+
+      for (const ch of snap.docChanges()) {
+        const data = ch.doc.data();
+        const id = data?.mapId || ch.doc.id;
+        if (ch.type === 'removed') {
+          if (deletingMapIds.has(id)) continue;
+          const loc = localById.get(id);
+          if (loc && Object.prototype.hasOwnProperty.call(meta.knownMaps, id)) {
+            if (typeof br.removeDocLocal === 'function' && br.removeDocLocal(loc.id)) {
+              changed = true;
+            }
+            delete meta.knownMaps[id];
+          }
+          continue;
+        }
+        const cldUpd = Number(data?.clientUpdatedAt) || 0;
+        const delAt = Number(meta.delMaps[id]) || 0;
+        if (delAt >= cldUpd && delAt > 0) continue;
+        const loc = localById.get(id);
+        const locUpd = loc ? Number(loc.upd) || 0 : 0;
+        if (!loc || cldUpd > locUpd + UPD_TOLERANCE_MS) {
+          try {
+            const downloaded = await downloadMap(user, data, loc ? br.readDoc(loc.id) : null);
+            if (downloaded) {
+              br.upsertDoc(downloaded.entry, downloaded.docData);
+              meta.knownMaps[id] = cldUpd || Date.now();
+              delete meta.delMaps[id];
+              changed = true;
+              if (activeId && safeId(activeId, 'd') === id) activeUpdated = true;
+            }
+          } catch (err) {
+            console.error('Live map download failed:', err);
+          }
+        }
+      }
+
+      if (changed) {
+        saveMeta(uid, meta);
+        stats.maps = Object.keys(meta.knownMaps).length;
+        saveLastSync(Date.now());
+        br.refreshHome();
+        if (activeUpdated && activeId && typeof br.reloadActiveDoc === 'function') {
+          br.reloadActiveDoc(activeId);
+        }
+        renderUI();
+      }
+    },
+    (err) => {
+      if (isQuotaError(err)) {
+        setStatus('err', TXT.quotaErr);
+        renderUI();
+      } else {
+        console.error('Live maps listener error:', err);
+      }
+    },
+  );
+
+  projsFirstSnap = true;
+  unsubProjs = onSnapshot(
+    query(collection(db, projsPath), where('ownerId', '==', uid), limit(200)),
+    (snap) => {
+      if (projsFirstSnap) { projsFirstSnap = false; return; }
+      if (snap.metadata.hasPendingWrites) return;
+      if (syncing) { pendingSync = true; return; }
+      if (!currentUser || currentUser.uid !== uid || !window.__CMX?.getProjects || !window.__CMX?.setProjects) return;
+
+      const meta = loadMeta(uid);
+      const localList = window.__CMX.getProjects();
+      const map = new Map();
+      localList.forEach((p) => { if (p && p.id) map.set(safeId(p.id, 'p'), p); });
+      let changed = false;
+
+      for (const ch of snap.docChanges()) {
+        const data = ch.doc.data();
+        const id = data?.projectId || ch.doc.id;
+        if (ch.type === 'removed') {
+          if (deletingProjIds.has(id)) continue;
+          if (map.has(id) && Object.prototype.hasOwnProperty.call(meta.knownProjs, id)) {
+            map.delete(id);
+            delete meta.knownProjs[id];
+            changed = true;
+          }
+          continue;
+        }
+        const cldUpd = Number(data?.clientUpdatedAt) || 0;
+        const delAt = Number(meta.delProjs[id]) || 0;
+        if (delAt >= cldUpd && delAt > 0) continue;
+        const loc = map.get(id);
+        const locUpd = loc ? Number(loc.updatedAt || loc.createdAt) || 0 : 0;
+        if (!loc || cldUpd > locUpd + UPD_TOLERANCE_MS) {
+          map.set(id, {
+            id: data.projectId || id,
+            name: data.name || 'Project',
+            desc: data.desc || '',
+            color: data.color || '#2f6bff',
+            icon: data.icon || '📁',
+            docIds: Array.isArray(data.docIds) ? data.docIds.slice() : [],
+            createdAt: cldUpd || Date.now(),
+            updatedAt: cldUpd || Date.now(),
+          });
+          meta.knownProjs[id] = cldUpd || Date.now();
+          delete meta.delProjs[id];
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        saveMeta(uid, meta);
+        window.__CMX.setProjects([...map.values()]);
+        stats.projects = Object.keys(meta.knownProjs).length;
+        saveLastSync(Date.now());
+        renderUI();
+      }
+    },
+    (err) => {
+      if (isQuotaError(err)) {
+        setStatus('err', TXT.quotaErr);
+        renderUI();
+      } else {
+        console.error('Live projects listener error:', err);
+      }
+    },
+  );
+}
+
+function scheduleAutoSync(customDelayMs) {
+  if (!authReady || !currentUser || !getAutoSync()) return;
+  if (syncing) {
+    pendingSync = true;
+    return;
+  }
   if (autoTimer) clearTimeout(autoTimer);
-  const waitMs = Math.max(4000, 5000 - (Date.now() - lastAutoRun));
+  const base = typeof customDelayMs === 'number' ? customDelayMs : 1800;
+  const waitMs = Math.max(base, 1200 - (Date.now() - lastAutoRun));
   autoTimer = setTimeout(() => {
     autoTimer = null;
     lastAutoRun = Date.now();
@@ -863,6 +1431,8 @@ async function handleSignIn() {
 async function handleSignOut() {
   if (!auth) return;
   if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+  pendingSync = false;
+  stopLiveListeners();
   try {
     await signOut(auth);
     setStatus('', TXT.ready);
@@ -989,7 +1559,6 @@ function renderModal() {
 }
 
 function mountButtons() {
-  // 1. Home header button
   const homeBtns = document.querySelector('#home .top > div:last-child');
   if (homeBtns) {
     let hb = document.getElementById('cmc-home-btn');
@@ -1013,7 +1582,6 @@ function mountButtons() {
     }
   }
 
-  // 2. Editor toolbar compact button
   const bar = document.getElementById('bar');
   if (bar) {
     let bb = document.getElementById('cmc-bar-btn');
@@ -1035,7 +1603,6 @@ function mountButtons() {
     }
   }
 
-  // 3. Settings panel compact account row
   const setDlg = document.querySelector('#set > div');
   if (setDlg) {
     let sb = document.getElementById('cmc-set-box');
@@ -1066,6 +1633,12 @@ async function initFirebase() {
   stats.lastSync = loadLastSync();
   renderUI();
 
+  // Always attach local hooks early so deletes/saves never get missed
+  window.__cmCloudNotifySave = () => scheduleAutoSync();
+  window.__cmCloudDeleteMap = handleLocalDeleteMap;
+  window.__cmCloudRestoreMap = handleLocalRestoreMap;
+  window.__cmCloudDeleteProject = handleLocalDeleteProject;
+
   try {
     const cfg = await fetch('/firebase-applet-config.json', { cache: 'no-store' }).then((r) => r.json());
     if (!cfg || !cfg.projectId || !cfg.firestoreDatabaseId) {
@@ -1073,7 +1646,6 @@ async function initFirebase() {
       return;
     }
     app = getApps().length ? getApp() : initializeApp(cfg);
-    // CRITICAL: Always pass cfg.firestoreDatabaseId (never default to '(default)')
     db = getFirestore(app, cfg.firestoreDatabaseId);
     auth = getAuth(app);
     googleProvider = new GoogleAuthProvider();
@@ -1082,23 +1654,37 @@ async function initFirebase() {
       testConnection();
     }
 
-    window.__cmCloudNotifySave = scheduleAutoSync;
-
     onAuthStateChanged(auth, async (user) => {
       authReady = true;
       currentUser = user || null;
+      stopLiveListeners();
       if (user) {
         stats.lastSync = loadLastSync();
+        const meta = loadMeta(user.uid);
+        stats.maps = Object.keys(meta.knownMaps).length;
+        stats.projects = Object.keys(meta.knownProjs).length;
         renderUI();
-        // Run initial gentle two-way sync if auto-sync is enabled
         if (getAutoSync()) {
-          setTimeout(() => { syncAll('merge'); }, 600);
+          await syncAll('merge');
+          if (currentUser && currentUser.uid === user.uid && getAutoSync()) {
+            startLiveListeners(user);
+          }
         }
       } else {
         stats.maps = 0;
         stats.projects = 0;
         setStatus('', TXT.ready);
         renderUI();
+      }
+    });
+
+    // Re-sync gently when tab regains focus or network returns
+    window.addEventListener('online', () => {
+      if (authReady && currentUser && getAutoSync()) scheduleAutoSync(600);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && authReady && currentUser && getAutoSync()) {
+        scheduleAutoSync(800);
       }
     });
   } catch (err) {
@@ -1110,6 +1696,9 @@ window.__cmCloud = {
   open: openModal,
   sync: () => syncAll('merge'),
   scheduleAutoSync,
+  deleteMap: handleLocalDeleteMap,
+  restoreMap: handleLocalRestoreMap,
+  deleteProject: handleLocalDeleteProject,
 };
 
 if (document.readyState === 'loading') {
@@ -1118,5 +1707,4 @@ if (document.readyState === 'loading') {
   initFirebase();
 }
 
-// Re-mount if app re-renders home/settings DOM slightly after load
 setTimeout(renderUI, 450);

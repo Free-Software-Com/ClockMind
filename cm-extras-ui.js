@@ -1007,9 +1007,9 @@
     const raw = xGet(PROJ_KEY, []);
     projects = Array.isArray(raw) ? raw : [];
   }
-  function saveProjects() {
+  function saveProjects(skipCloudNotify) {
     xSet(PROJ_KEY, projects);
-    if (typeof window.__cmCloudNotifySave === 'function') window.__cmCloudNotifySave();
+    if (!skipCloudNotify && typeof window.__cmCloudNotifySave === 'function') window.__cmCloudNotifySave();
   }
   function getProjectOfDoc(docId) {
     return projects.find((p) => Array.isArray(p.docIds) && p.docIds.includes(docId)) || null;
@@ -1065,9 +1065,11 @@
           : 'Delete this project? (Maps inside will be kept.)', { danger: true }
         ).then((ok) => {
           if (!ok) return;
-          projects = projects.filter((p) => p.id !== dl.dataset.pjDel);
-          saveProjects();
-          if (projState.activeProjId === dl.dataset.pjDel) projState.activeProjId = null;
+          const delId = dl.dataset.pjDel;
+          projects = projects.filter((p) => p.id !== delId);
+          saveProjects(true);
+          if (typeof window.__cmCloudDeleteProject === 'function') window.__cmCloudDeleteProject(delId);
+          if (projState.activeProjId === delId) projState.activeProjId = null;
           renderHomeProjects();
           xToast(LANG() === 'vi' ? 'Đã xóa Project' : 'Project deleted');
         });
@@ -1081,6 +1083,7 @@
         const p = projects.find((x) => x.id === projState.activeProjId);
         if (p) {
           p.docIds = (p.docIds || []).filter((id) => id !== rmDoc.dataset.pjRmDoc);
+          p.updatedAt = Date.now();
           saveProjects();
           renderHomeProjects();
           xToast(LANG() === 'vi' ? 'Đã gỡ sơ đồ khỏi Project' : 'Removed map from project');
@@ -1098,6 +1101,7 @@
           if (typeof cur !== 'undefined' && cur) {
             p.docIds = p.docIds || [];
             if (!p.docIds.includes(cur)) p.docIds.push(cur);
+            p.updatedAt = Date.now();
             saveProjects();
           }
           xToast(LANG() === 'vi' ? `Đã thêm sơ đồ vào "${p.name}"` : `Added map to "${p.name}"`);
@@ -1150,7 +1154,7 @@
     const existing = projId ? projects.find((p) => p.id === projId) : null;
     const draft = existing
       ? { ...existing }
-      : { id: makeId('pj'), name: '', desc: '', color: PROJ_COLORS[0], icon: '📁', docIds: [] };
+      : { id: makeId('pj'), name: '', desc: '', color: PROJ_COLORS[0], icon: '📁', docIds: [], createdAt: Date.now(), updatedAt: Date.now() };
     const ov = createOverlay('cmx-proj-ov');
     const renderModal = () => {
       ov.innerHTML = `
@@ -1204,9 +1208,12 @@
       if (t.closest('[data-pjm-save]')) {
         draft.name = draft.name.trim();
         if (!draft.name) return xToast(LANG() === 'vi' ? 'Vui lòng nhập tên Project!' : 'Enter a project name!');
+        const now = Date.now();
         if (existing) {
-          Object.assign(existing, draft);
+          Object.assign(existing, draft, { updatedAt: now, createdAt: existing.createdAt || now });
         } else {
+          draft.createdAt = draft.createdAt || now;
+          draft.updatedAt = now;
           projects.unshift(draft);
         }
         saveProjects();
@@ -1254,11 +1261,17 @@
     ov.onclick = (e) => {
       if (e.target === ov || e.target.closest('[data-am-close]')) { ov.classList.remove('open'); return; }
       if (e.target.closest('[data-am-save]')) {
+        const now = Date.now();
         p.docIds = [...selected];
+        p.updatedAt = now;
         // Ensure each doc belongs cleanly to one project
         projects.forEach((other) => {
           if (other.id !== p.id && Array.isArray(other.docIds)) {
-            other.docIds = other.docIds.filter((id) => !selected.has(id));
+            const next = other.docIds.filter((id) => !selected.has(id));
+            if (next.length !== other.docIds.length) {
+              other.docIds = next;
+              other.updatedAt = now;
+            }
           }
         });
         saveProjects();
@@ -1335,10 +1348,22 @@
       const pk = e.target.closest('[data-qa-pick]');
       if (pk) {
         const pid = pk.dataset.qaPick;
-        projects.forEach((p) => { p.docIds = (p.docIds || []).filter((id) => id !== docId); });
+        const now = Date.now();
+        projects.forEach((p) => {
+          const next = (p.docIds || []).filter((id) => id !== docId);
+          if (next.length !== (p.docIds || []).length) {
+            p.docIds = next;
+            p.updatedAt = now;
+          }
+        });
         if (pid) {
           const target = projects.find((p) => p.id === pid);
-          if (target) { target.docIds.push(docId); xToast(LANG() === 'vi' ? `Đã thêm vào "${target.name}"` : `Moved to "${target.name}"`); }
+          if (target) {
+            target.docIds = target.docIds || [];
+            target.docIds.push(docId);
+            target.updatedAt = now;
+            xToast(LANG() === 'vi' ? `Đã thêm vào "${target.name}"` : `Moved to "${target.name}"`);
+          }
         } else {
           xToast(LANG() === 'vi' ? 'Đã gỡ khỏi Project' : 'Removed from project');
         }
@@ -1982,7 +2007,7 @@
   };
   C.setProjects = function (next) {
     projects = Array.isArray(next) ? next : [];
-    saveProjects();
+    saveProjects(true);
     ensureHomeProjectUI();
     renderHomeProjects();
   };
