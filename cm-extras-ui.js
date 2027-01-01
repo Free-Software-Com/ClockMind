@@ -1914,7 +1914,7 @@
     const btnFc = mkBtn('cmx-btn-fc', icHtml('layers', '🗂 '), 'Flashcard', 'Tạo & học Flashcard (Click / Space để lật)', () => C.openFlashcards());
     const btnQz = mkBtn('cmx-btn-quiz', icHtml('help-circle', '❓ '), LANG() === 'vi' ? 'Câu hỏi' : LANG() === 'zh' ? '题库' : 'Quiz', 'Bộ câu hỏi (Tự tạo / AI không cần API key)', () => C.openQuizHub());
     const aiWebSvg = '<svg class="cm-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>';
-    const btnAiWeb = mkBtn('cmx-btn-aiweb', aiWebSvg, 'AI Web', LANG() === 'vi' ? 'Kết nối với ChatGPT, Claude, Gemini, Perplexity…' : LANG() === 'zh' ? '连接外部 AI 网站' : 'Connect to AI websites', () => openAiWebModal());
+    const btnAiWeb = mkBtn('cmx-btn-aiweb', aiWebSvg, 'AI', LANG() === 'vi' ? 'Gửi sơ đồ sang ChatGPT, Claude, Gemini… hoặc nhập dàn ý từ AI' : LANG() === 'zh' ? '将导图发送到 AI 网站或从 AI 导入大纲' : 'Send mind map to AI sites or import an outline', () => openAiWebModal());
 
     const group = [sep, btnImp, btnFc, btnQz, btnAiWeb];
     if (anchor && anchor.parentNode === bar) {
@@ -1942,10 +1942,11 @@
     const lg = LANG();
     if (lg === 'en') {
       return {
-        title: 'Connect AI Websites',
+        title: 'AI',
         sub: 'Send your mind map to external AI sites without API keys, or paste their outline back.',
-        tabSend: 'Send to AI',
-        tabImport: 'Import from AI',
+        tabSend: 'Choose AI',
+        tabImport: 'Import outline',
+        pickHint: 'Click any AI site below to open it in a new tab with your prompt ready.',
         scopeAll: 'Entire map',
         scopeSel: 'Selected branch only',
         copy: 'Copy prompt',
@@ -1955,9 +1956,10 @@
         presets: [
           ['summary', 'Summarize', 'Summarize this mind map clearly with key takeaways and structure:\n\n'],
           ['expand', 'Expand ideas', 'Suggest deeper sub-branches, missing angles, and concrete examples to expand this mind map:\n\n'],
+          ['chain', 'Chain reaction', 'Turn this mind map into a clear cause-and-effect chain reaction simulation (Step 1 → Step 2 → outcome) and note what happens if a key step is removed:\n\n'],
+          ['game', 'Study game', 'Create memorable mnemonics, matching pairs, and a quick quiz game to help memorize this mind map easily:\n\n'],
           ['quiz', 'Quiz questions', 'Create 8 review questions (multiple choice and short answer) with answers based on this mind map:\n\n'],
           ['explain', 'Explain simply', 'Explain the concepts in this mind map simply for a beginner, with everyday examples:\n\n'],
-          ['plan', 'Action plan', 'Turn this mind map into a practical step-by-step action plan with priorities:\n\n'],
           ['outline', 'Return as map', 'Expand and reorganize this content into a clean indented Markdown outline using "- " bullets (2 spaces per level). Return ONLY the outline so I can paste it straight back into my mind map:\n\n'],
           ['custom', 'Custom', ''],
         ],
@@ -1969,15 +1971,16 @@
         importEmpty: 'No valid lines found. Use bullet or indented lines.',
         importAdded: (n) => `Added ${n} nodes from AI.`,
         importCreated: 'Created a new mind map from AI.',
-        openOlBtn: 'Send to AI',
+        openOlBtn: 'AI',
       };
     }
     if (lg === 'zh') {
       return {
-        title: '连接 AI 网站',
-        sub: '无需 API 密钥，一键将导图发送到外部 AI 网站，或将 AI 回复导回导图。',
-        tabSend: '发送到 AI',
-        tabImport: '从 AI 导入',
+        title: 'AI',
+        sub: '无需 API 密钥，将导图发送到外部 AI 网站，或将 AI 回复导回导图。',
+        tabSend: '选择 AI',
+        tabImport: '导入大纲',
+        pickHint: '点击下方任意 AI 网站在新标签页中打开（提示词已自动复制）。',
         scopeAll: '整张导图',
         scopeSel: '仅当前分支',
         copy: '复制提示词',
@@ -1987,9 +1990,10 @@
         presets: [
           ['summary', '总结', '请清晰总结以下思维导图的核心要点和结构：\n\n'],
           ['expand', '拓展想法', '请基于以下导图，补充更深入的子分支、遗漏角度和具体例子：\n\n'],
+          ['chain', '连锁反应', '请将以下导图整理为因果连锁反应模拟（步骤 1 → 步骤 2 → 结果），并说明如果缺少关键步骤会发生什么：\n\n'],
+          ['game', '记忆游戏', '请为以下导图设计口诀记忆法、配对题和快问快答小游戏，帮助轻松记住：\n\n'],
           ['quiz', '生成题目', '请根据以下导图生成 8 道复习题（含选择和简答）及参考答案：\n\n'],
           ['explain', '通俗解释', '请用通俗易懂的方式向初学者解释以下导图，并附上生活例子：\n\n'],
-          ['plan', '行动计划', '请将以下导图整理为分步骤、有优先级的行动计划：\n\n'],
           ['outline', '返回导图大纲', '请将以下内容优化整理为缩进式 Markdown 列表（使用 "- "，每级缩进 2 个空格）。只返回大纲内容，方便我直接导回导图：\n\n'],
           ['custom', '自定义', ''],
         ],
@@ -2001,14 +2005,15 @@
         importEmpty: '未检测到有效行，请使用列表或缩进格式。',
         importAdded: (n) => `已从 AI 导入 ${n} 个节点。`,
         importCreated: '已从 AI 大纲创建新导图。',
-        openOlBtn: '发送到 AI',
+        openOlBtn: 'AI',
       };
     }
     return {
-      title: 'Kết nối website AI',
+      title: 'AI',
       sub: 'Gửi sơ đồ sang các trang AI không cần API key, hoặc dán dàn ý AI trả về lại sơ đồ.',
-      tabSend: 'Gửi sang AI',
-      tabImport: 'Nhập từ AI',
+      tabSend: 'Chọn AI',
+      tabImport: 'Nhập sơ đồ',
+      pickHint: 'Bấm vào một trang AI bên dưới để mở trong tab mới (nội dung đã sao chép sẵn).',
       scopeAll: 'Toàn bộ sơ đồ',
       scopeSel: 'Chỉ nhánh đang chọn',
       copy: 'Sao chép',
@@ -2018,9 +2023,10 @@
       presets: [
         ['summary', 'Tóm tắt', 'Hãy tóm tắt rõ ràng sơ đồ tư duy sau thành các ý chính dễ nhớ:\n\n'],
         ['expand', 'Mở rộng ý', 'Hãy đề xuất thêm các nhánh con chuyên sâu, góc nhìn còn thiếu và ví dụ thực tế cho sơ đồ sau:\n\n'],
+        ['chain', 'Phản ứng dây chuyền', 'Hãy chuyển sơ đồ sau thành mô phỏng phản ứng dây chuyền (nguyên nhân → hệ quả từng bước) và phân tích chuyện gì xảy ra nếu đứt một mắt xích quan trọng:\n\n'],
+        ['game', 'Game học thuộc', 'Hãy tạo mẹo nhớ, cặp ghép từ và câu hỏi game nhanh từ sơ đồ sau để ai cũng dễ học và dễ thuộc:\n\n'],
         ['quiz', 'Câu hỏi ôn tập', 'Hãy tạo 8 câu hỏi ôn tập (trắc nghiệm và tự luận ngắn) kèm đáp án từ sơ đồ tư duy sau:\n\n'],
         ['explain', 'Giải thích dễ hiểu', 'Hãy giải thích các ý trong sơ đồ tư duy sau thật dễ hiểu cho người mới bắt đầu, kèm ví dụ đời sống:\n\n'],
-        ['plan', 'Lập kế hoạch', 'Hãy chuyển sơ đồ tư duy sau thành kế hoạch hành động từng bước có mức độ ưu tiên:\n\n'],
         ['outline', 'Trả về sơ đồ', 'Hãy mở rộng và sắp xếp lại nội dung sau thành dàn ý Markdown thụt lề bằng dấu "- " (mỗi cấp cách 2 khoảng trắng). Chỉ trả về phần dàn ý để tôi dán thẳng lại vào sơ đồ:\n\n'],
         ['custom', 'Tự nhập', ''],
       ],
@@ -2032,7 +2038,7 @@
       importEmpty: 'Chưa thấy dòng hợp lệ. Hãy dùng gạch đầu dòng hoặc thụt lề.',
       importAdded: (n) => `Đã thêm ${n} ô từ AI.`,
       importCreated: 'Đã tạo sơ đồ mới từ kết quả AI.',
-      openOlBtn: 'Gửi sang AI',
+      openOlBtn: 'AI',
     };
   }
 
@@ -2043,21 +2049,21 @@
     st.textContent = `
       .cmw-dialog{width:min(1040px,96vw);max-width:96vw}
       .cmw-tabs{display:flex;gap:4px;padding:3px;background:var(--soft);border:1px solid var(--line);border-radius:10px;margin-bottom:12px}
-      .cmw-tabs button{flex:1;border:0;background:transparent;color:var(--mute);padding:7px 10px;border-radius:8px;font-size:12.5px;font-weight:700;cursor:pointer;transition:background .14s ease,color .14s ease}
-      .cmw-tabs button.on{background:var(--panel-solid);color:var(--ink);box-shadow:0 2px 6px rgba(15,23,42,.1)}
-      .cmw-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:9px}
-      .cmw-presets{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:9px}
-      .cmw-presets button{border:1px solid var(--line);background:var(--soft);color:var(--ink);padding:5px 9px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;transition:border-color .14s ease,background .14s ease,color .14s ease}
+      .cmw-tabs button{flex:1;border:0;background:transparent;color:var(--mute);padding:8px 10px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;transition:background .14s ease,color .14s ease}
+      .cmw-tabs button.on{background:var(--panel-solid,#fff);color:var(--ink);box-shadow:0 2px 6px rgba(15,23,42,.1)}
+      .cmw-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+      .cmw-presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+      .cmw-presets button{border:1px solid var(--line);background:var(--soft);color:var(--ink);padding:5px 10px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;transition:border-color .14s ease,background .14s ease,color .14s ease}
       .cmw-presets button:hover{border-color:var(--acc)}
       .cmw-presets button.on{background:var(--acc);border-color:var(--acc);color:#fff}
       .cmw-ta{width:100%;min-height:150px;max-height:240px;resize:vertical;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--soft);color:var(--ink);font:12.5px/1.55 var(--ui-font,system-ui,sans-serif);margin-bottom:10px;box-sizing:border-box}
       .cmw-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:6px}
       @media (max-width:720px){.cmw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-      .cmw-site{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:11px;border:1px solid var(--line);background:var(--soft);color:var(--ink);text-decoration:none;transition:border-color .14s ease,background .14s ease,transform .12s ease}
-      .cmw-site:hover{border-color:var(--acc);background:var(--panel-solid);transform:translateY(-1px)}
-      .cmw-site b{font-size:13px;font-weight:700;color:var(--ink)}
-      .cmw-site small{font-size:11px;color:var(--mute);line-height:1.3}
-      .cmw-meta{font-size:11.5px;color:var(--mute);margin:4px 0 10px}
+      .cmw-site{display:flex;flex-direction:column;gap:2px;padding:11px 13px;border-radius:11px;border:1px solid var(--line);background:var(--soft);color:var(--ink);text-decoration:none;transition:border-color .14s ease,background .14s ease,transform .12s ease}
+      .cmw-site:hover{border-color:var(--acc);background:var(--panel-solid,#fff);transform:translateY(-1px)}
+      .cmw-site b{font-size:13.5px;font-weight:700;color:var(--ink)}
+      .cmw-site small{font-size:11.5px;color:var(--mute);line-height:1.3}
+      .cmw-meta{font-size:12px;color:var(--mute);margin:4px 0 10px}
       .cmw-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
     `;
     document.head.appendChild(st);
@@ -2153,6 +2159,8 @@
 
   function openAiWebModal() {
     ensureAiWebStyles();
+    const oldDock = document.getElementById('cmx-ai-dock');
+    if (oldDock) oldDock.remove();
     const T = aiT();
     let tab = 'send';
     let scope = 'all';
@@ -2204,39 +2212,40 @@
             <button type="button" class="cmx-btn ghost icon" data-cmw-close>✕</button>
           </div>
           <div class="cmx-bd">
-          <div class="cmw-tabs">
-            <button type="button" class="${tab === 'send' ? 'on' : ''}" data-cmw-tab="send">${escHtml(T.tabSend)}</button>
-            <button type="button" class="${tab === 'import' ? 'on' : ''}" data-cmw-tab="import">${escHtml(T.tabImport)}</button>
-          </div>
-          ${tab === 'send' ? `
-            <div class="cmw-row">
-              <select id="cmw-scope" style="padding:6px 9px;border-radius:8px;border:1px solid var(--line);background:var(--soft);color:var(--ink);font-size:12.5px">
-                <option value="all" ${scope === 'all' ? 'selected' : ''}>${escHtml(T.scopeAll)}</option>
-                <option value="sel" ${scope === 'sel' ? 'selected' : ''} ${hasSel ? '' : 'disabled'}>${escHtml(T.scopeSel)}</option>
-              </select>
-              <button type="button" class="cmx-btn sm" id="cmw-copy-btn">${escHtml(T.copy)}</button>
+            <div class="cmw-tabs">
+              <button type="button" class="${tab === 'send' ? 'on' : ''}" data-cmw-tab="send">${escHtml(T.tabSend)}</button>
+              <button type="button" class="${tab === 'import' ? 'on' : ''}" data-cmw-tab="import">${escHtml(T.tabImport)}</button>
             </div>
-            <div class="cmw-presets">
-              ${T.presets.map(([id, lbl]) => `<button type="button" class="${presetId === id ? 'on' : ''}" data-cmw-pre="${id}">${escHtml(lbl)}</button>`).join('')}
-            </div>
-            <textarea class="cmw-ta" id="cmw-prompt-ta">${escHtml(promptText)}</textarea>
-            <div class="cmw-grid">
-              ${AI_SITES.map((s) => `
-                <a class="cmw-site" href="${escHtml(s.url)}" target="_blank" rel="noopener noreferrer" data-cmw-site="${s.id}">
-                  <b>${escHtml(s.name)}</b>
-                  <small>${escHtml(s.hint[LANG()] || s.hint.en)}</small>
-                </a>
-              `).join('')}
-            </div>
-          ` : `
-            <div class="cmw-meta">${escHtml(T.importLbl)}</div>
-            <textarea class="cmw-ta" id="cmw-import-ta" style="min-height:210px" placeholder="${escHtml(T.importPh)}">${escHtml(importRaw)}</textarea>
-            <div class="cmw-meta" id="cmw-import-count">${escHtml(T.importCount(parsed.count))}</div>
-            <div class="cmw-acts">
-              <button type="button" class="cmx-btn" id="cmw-imp-child" ${hasSel ? '' : 'disabled'}>${escHtml(T.addChild)}</button>
-              <button type="button" class="cmx-btn pri" id="cmw-imp-new">${escHtml(T.newMap)}</button>
-            </div>
-          `}
+            ${tab === 'send' ? `
+              <div class="cmw-row">
+                <select id="cmw-scope" style="padding:6px 9px;border-radius:8px;border:1px solid var(--line);background:var(--soft);color:var(--ink);font-size:12.5px">
+                  <option value="all" ${scope === 'all' ? 'selected' : ''}>${escHtml(T.scopeAll)}</option>
+                  <option value="sel" ${scope === 'sel' ? 'selected' : ''} ${hasSel ? '' : 'disabled'}>${escHtml(T.scopeSel)}</option>
+                </select>
+                <button type="button" class="cmx-btn sm" id="cmw-copy-btn">${escHtml(T.copy)}</button>
+              </div>
+              <div class="cmw-presets">
+                ${T.presets.map(([id, lbl]) => `<button type="button" class="${presetId === id ? 'on' : ''}" data-cmw-pre="${id}">${escHtml(lbl)}</button>`).join('')}
+              </div>
+              <textarea class="cmw-ta" id="cmw-prompt-ta">${escHtml(promptText)}</textarea>
+              <div class="cmw-meta">${escHtml(T.pickHint)}</div>
+              <div class="cmw-grid">
+                ${AI_SITES.map((s) => `
+                  <a class="cmw-site" href="${escHtml(s.url)}" target="_blank" rel="noopener noreferrer" data-cmw-site="${s.id}">
+                    <b>${escHtml(s.name)}</b>
+                    <small>${escHtml(s.hint[LANG()] || s.hint.en)}</small>
+                  </a>
+                `).join('')}
+              </div>
+            ` : `
+              <div class="cmw-meta">${escHtml(T.importLbl)}</div>
+              <textarea class="cmw-ta" id="cmw-import-ta" style="min-height:240px" placeholder="${escHtml(T.importPh)}">${escHtml(importRaw)}</textarea>
+              <div class="cmw-meta" id="cmw-import-count">${escHtml(T.importCount(parsed.count))}</div>
+              <div class="cmw-acts">
+                <button type="button" class="cmx-btn" id="cmw-imp-child" ${hasSel ? '' : 'disabled'}>${escHtml(T.addChild)}</button>
+                <button type="button" class="cmx-btn pri" id="cmw-imp-new">${escHtml(T.newMap)}</button>
+              </div>
+            `}
           </div>
         </div>
       `;
