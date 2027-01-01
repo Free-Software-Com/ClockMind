@@ -29,7 +29,7 @@ s=s.replace('<html lang="vi">','<html lang="'+lang+'">');
 var pre='<script>window.__LGS='+JSON.stringify(LG)+';window.__LANG="'+lang+'";window.__SETLANG=function(l){try{localStorage.setItem("cm-lang",l)}catch(e){}window.name="cm-lang:"+l;location.reload()}<\/script>';
 s=s.replace('<head>','<head>'+pre+'<link rel="stylesheet" href="cm-extras.css?v=7"><link rel="stylesheet" href="cm-cloud.css?v=1">');
 var bi=s.lastIndexOf('</body>');
-if(bi>=0)s=s.slice(0,bi)+'<script src="cm-extras.js?v=7"><\/script><script src="cm-extras-ui.js?v=14"><\/script><script src="cm-lab.js?v=5"><\/script><script src="cm-lab-pro.js?v=4"><\/script><script type="module" src="cm-cloud.js?v=4"><\/script>'+s.slice(bi);
+if(bi>=0)s=s.slice(0,bi)+'<script src="cm-extras.js?v=7"><\/script><script src="cm-extras-ui.js?v=14"><\/script><script src="cm-lab.js?v=7"><\/script><script src="cm-lab-pro.js?v=8"><\/script><script type="module" src="cm-cloud.js?v=4"><\/script>'+s.slice(bi);
 document.open();document.write(s);document.close();
 })();
 </script>

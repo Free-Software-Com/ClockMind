@@ -300,22 +300,45 @@
         font-size: 12.5px;
       }
 
-      /* ===== MAZE GAME ===== */
+      /* ===== MAZE GAME (ZERO-SCROLL AUTO-FIT) ===== */
+      .cml-stage.cmp-maze-stage {
+        overflow: hidden;
+        container-type: size;
+        padding: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
       .cmp-maze-grid {
+        --mz-w: 11;
+        --mz-h: 9;
+        --cell-sz: clamp(
+          16px,
+          min(
+            calc((100cqw - 34px - (var(--mz-w) - 1) * 3px) / var(--mz-w)),
+            calc((100cqh - 34px - (var(--mz-h) - 1) * 3px) / var(--mz-h))
+          ),
+          72px
+        );
         display: grid;
+        grid-template-columns: repeat(var(--mz-w), var(--cell-sz));
+        grid-template-rows: repeat(var(--mz-h), var(--cell-sz));
         gap: 3px;
         background: var(--line, #cbd5e1);
-        padding: 4px;
+        padding: 5px;
         border-radius: 12px;
         max-width: 100%;
+        max-height: 100%;
       }
       .cmp-cell {
-        width: 42px;
-        height: 42px;
-        border-radius: 6px;
+        width: 100%;
+        height: 100%;
+        min-width: 0;
+        min-height: 0;
+        border-radius: clamp(4px, calc(var(--cell-sz) * 0.16), 8px);
         display: grid;
         place-items: center;
-        font-size: 15px;
+        font-size: clamp(11px, calc(var(--cell-sz) * 0.42), 24px);
         font-weight: 700;
         border: 0;
         padding: 0;
@@ -329,6 +352,20 @@
       .cmp-cell.gate.open { background: #d1fae5; color: #065f46; }
       .cmp-cell.goal { background: #dbeafe; color: #1d4ed8; }
       .cmp-cell.player { background: var(--acc, #2563eb); color: #fff; transform: scale(1.06); }
+      .cmp-mz-deck .cml-stats {
+        padding: 7px 0;
+        gap: 5px 10px;
+      }
+      .cmp-mz-deck .cml-stat b { font-size: 16px; }
+      .cmp-dpad-wrap {
+        margin-top: auto;
+        padding-top: 6px;
+        border-top: 1px solid var(--line, rgba(15,23,42,.1));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+      }
       .cmp-dpad {
         display: grid;
         grid-template-columns: repeat(3, 44px);
@@ -336,16 +373,27 @@
         justify-content: center;
       }
       .cmp-dpad button {
-        height: 40px;
+        height: 36px;
         border-radius: 9px;
         border: 1px solid var(--line, rgba(15,23,42,.18));
         background: var(--soft, #f1f5f9);
         color: var(--ink, #0f172a);
-        font-size: 16px;
+        font-size: 15px;
         font-weight: 700;
         cursor: pointer;
       }
       .cmp-dpad button:hover { border-color: var(--acc, #2563eb); color: var(--acc, #2563eb); }
+      .cmp-mz-bottom {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        flex: 1;
+        min-height: 0;
+      }
+      .cmp-radar-stage {
+        flex-direction: column;
+        gap: 6px;
+      }
 
       /* ===== TIME-TRAVEL BOTTOM BAR ===== */
       .cmp-tt-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -511,9 +559,13 @@
         font-variant-numeric: tabular-nums;
       }
       .cmp-fc-list {
-        display: flex;
-        flex-direction: column;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
         gap: 12px;
+        width: 100%;
+      }
+      @media (max-width: 860px) {
+        .cmp-fc-list { grid-template-columns: 1fr; }
       }
       .cmp-fc-card {
         padding: 14px 16px;
@@ -540,6 +592,10 @@
         border-color: color-mix(in srgb, var(--acc, #2563eb) 42%, var(--line, #e2e8f0));
         background: color-mix(in srgb, var(--acc, #2563eb) 5%, var(--panel-solid, #fff));
       }
+      .cmp-fc-card.is-unverified {
+        border-color: color-mix(in srgb, #64748b 36%, var(--line, #e2e8f0));
+        background: color-mix(in srgb, #64748b 4%, var(--panel-solid, #fff));
+      }
       .cmp-fc-top {
         display: flex;
         align-items: baseline;
@@ -562,6 +618,7 @@
       .cmp-fc-status.st-outdated { color: #b45309; }
       .cmp-fc-status.st-correct { color: #059669; }
       .cmp-fc-status.st-unchanged_correct { color: var(--acc, #2563eb); }
+      .cmp-fc-status.st-unverified { color: var(--mute, #64748b); }
       .cmp-fc-exp {
         margin: 0;
         font-size: 13px;
@@ -618,8 +675,33 @@
         line-height: 1.45;
       }
 
+      @media (max-width: 820px) {
+        .cmp-mz-deck .cml-stats {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 4px 6px;
+          padding: 5px 0;
+        }
+        .cmp-mz-deck .cml-stat span { font-size: 10px; }
+        .cmp-mz-deck .cml-stat b { font-size: 13.5px; }
+        .cmp-mz-bottom {
+          flex-direction: row;
+          align-items: center;
+          gap: 10px;
+        }
+        .cmp-mz-bottom > .cml-hint { flex: 1; font-size: 11px; }
+        .cmp-dpad-wrap {
+          margin-top: 0;
+          padding-top: 0;
+          border-top: 0;
+          flex-shrink: 0;
+        }
+        .cmp-dpad {
+          grid-template-columns: repeat(3, 38px);
+          gap: 3px;
+        }
+        .cmp-dpad button { height: 32px; font-size: 14px; }
+      }
       @media (max-width: 720px) {
-        .cmp-cell { width: 30px; height: 30px; font-size: 12px; }
         .cmp-preview-row { grid-template-columns: 1fr 1fr; }
         .cmp-fc-idea { flex-direction: column; align-items: flex-start; gap: 6px; }
       }
@@ -1262,8 +1344,8 @@
         const gateObj = mz.activeGate ? mz.gates[mz.activeGate] : null;
         return `
           <div class="cml-split">
-            <div class="cml-stage" style="flex-direction:column;gap:14px">
-              <div class="cmp-maze-grid" style="grid-template-columns:repeat(${m.W},auto)">
+            <div class="cml-stage cml-fit cmp-maze-stage">
+              <div class="cmp-maze-grid" style="--mz-w:${m.W};--mz-h:${m.H}">
                 ${m.grid.map((row, y) => row.map((v, x) => {
                   const key = `${x},${y}`;
                   const isPlayer = mz.player.x === x && mz.player.y === y;
@@ -1277,16 +1359,10 @@
                   return `<button type="button" class="${cls}" data-mz-cell="${x},${y}" ${v === 1 ? 'disabled' : ''}>${ch}</button>`;
                 }).join('')).join('')}
               </div>
-              <div class="cmp-dpad">
-                <span></span><button type="button" data-mz-dir="0,-1">↑</button><span></span>
-                <button type="button" data-mz-dir="-1,0">←</button>
-                <button type="button" data-mz-dir="0,1">↓</button>
-                <button type="button" data-mz-dir="1,0">→</button>
-              </div>
             </div>
-            <aside class="cml-deck">
-              <div class="cml-row-btns" style="align-items:center">
-                <select id="cmp-mz-size" class="cml-input" style="flex:1">
+            <aside class="cml-deck cmp-mz-deck">
+              <div class="cml-row-btns" style="align-items:center;flex-wrap:nowrap">
+                <select id="cmp-mz-size" class="cml-input" style="flex:1;min-width:0">
                   <option value="easy" ${mz.size === 'easy' ? 'selected' : ''}>${lg === 'en' ? 'Easy (9×7)' : lg === 'zh' ? '简单 (9×7)' : 'Dễ (9×7)'}</option>
                   <option value="med" ${mz.size === 'med' ? 'selected' : ''}>${lg === 'en' ? 'Normal (11×9)' : lg === 'zh' ? '标准 (11×9)' : 'Vừa (11×9)'}</option>
                   <option value="hard" ${mz.size === 'hard' ? 'selected' : ''}>${lg === 'en' ? 'Hard (13×9)' : lg === 'zh' ? '困难 (13×9)' : 'Khó (13×9)'}</option>
@@ -1301,24 +1377,34 @@
               </div>
               ${best != null ? `<p class="cml-hint cml-num">${lg === 'en' ? 'Best time' : lg === 'zh' ? '最佳用时' : 'Kỷ lục'}: <b>${best}s</b></p>` : ''}
               ${mz.state === 'VICTORY' ? `
-                <div style="padding:12px;border-radius:11px;background:color-mix(in srgb,#059669 12%,var(--panel-solid,#fff));border:1px solid #059669">
+                <div style="padding:10px 12px;border-radius:11px;background:color-mix(in srgb,#059669 12%,var(--panel-solid,#fff));border:1px solid #059669">
                   <b>${lg === 'en' ? 'Escaped the maze!' : lg === 'zh' ? '成功通关迷宫！' : 'Thoát khỏi mê cung!'}</b>
                   <p class="cml-hint cml-num" style="margin-top:4px">${mz.elapsed}s · ${mz.moves} ${lg === 'en' ? 'moves' : lg === 'zh' ? '步' : 'bước'} · ${mz.score} pts</p>
                 </div>
               ` : mz.state === 'GAME_OVER' ? `
-                <div style="padding:12px;border-radius:11px;background:color-mix(in srgb,#dc2626 12%,var(--panel-solid,#fff));border:1px solid #dc2626">
+                <div style="padding:10px 12px;border-radius:11px;background:color-mix(in srgb,#dc2626 12%,var(--panel-solid,#fff));border:1px solid #dc2626">
                   <b>${lg === 'en' ? 'Out of shields' : lg === 'zh' ? '护盾耗尽' : 'Hết lượt bảo vệ'}</b>
                   <p class="cml-hint" style="margin-top:4px">${lg === 'en' ? 'Try again with a fresh maze.' : lg === 'zh' ? '再试一次吧。' : 'Bấm Mê cung mới để chinh phục lại.'}</p>
                 </div>
               ` : gateObj ? `
-                <div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:11px;border:1px solid var(--acc,#2563eb);background:var(--soft,#f1f5f9)">
-                  <b style="font-size:13px">${lg === 'en' ? 'Answer to unlock gate' : lg === 'zh' ? '回答正确即可开门' : 'Giải đố để mở cổng'}</b>
-                  <div style="font-size:13.5px;line-height:1.45">${esc(gateObj.riddle.q)}</div>
-                  ${gateObj.riddle.opts.map((opt) => `<button type="button" class="cml-btn" style="height:auto;padding:8px 10px;text-align:left;white-space:normal" data-mz-ans="${esc(opt)}">${esc(opt)}</button>`).join('')}
+                <div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:11px;border:1px solid var(--acc,#2563eb);background:var(--soft,#f1f5f9)">
+                  <b style="font-size:12.5px">${lg === 'en' ? 'Answer to unlock gate' : lg === 'zh' ? '回答正确即可开门' : 'Giải đố để mở cổng'}</b>
+                  <div style="font-size:13px;line-height:1.4">${esc(gateObj.riddle.q)}</div>
+                  ${gateObj.riddle.opts.map((opt) => `<button type="button" class="cml-btn" style="height:auto;padding:7px 10px;text-align:left;white-space:normal;font-size:12.5px" data-mz-ans="${esc(opt)}">${esc(opt)}</button>`).join('')}
                   ${mz.feedback ? `<small style="color:#dc2626;font-weight:600">${esc(mz.feedback)}</small>` : ''}
                 </div>
               ` : `
-                <p class="cml-hint">${lg === 'en' ? 'Move with Arrow/WASD keys, D-pad, or click an adjacent tile. Unlock ? gates by answering mind-map riddles to reach ★.' : lg === 'zh' ? '用方向键/WASD、点击相邻格子或下方按钮移动。答对 ? 门锁谜题即可到达 ★。' : 'Dùng phím mũi tên / WASD, nút điều hướng hoặc bấm ô cạnh bên để đi. Trả lời câu đố ở cổng ? để mở đường tới ★.'}</p>
+                <div class="cmp-mz-bottom">
+                  <p class="cml-hint">${lg === 'en' ? 'Move with Arrow/WASD keys, D-pad, or click an adjacent tile. Unlock ? gates by answering riddles to reach ★.' : lg === 'zh' ? '用方向键/WASD、点击相邻格子或按钮移动。答对 ? 门锁谜题即可到达 ★。' : 'Dùng phím mũi tên / WASD, nút điều hướng hoặc bấm ô cạnh bên để đi. Trả lời câu đố ở cổng ? để mở đường tới ★.'}</p>
+                  <div class="cmp-dpad-wrap">
+                    <div class="cmp-dpad">
+                      <span></span><button type="button" data-mz-dir="0,-1" aria-label="Up">↑</button><span></span>
+                      <button type="button" data-mz-dir="-1,0" aria-label="Left">←</button>
+                      <button type="button" data-mz-dir="0,1" aria-label="Down">↓</button>
+                      <button type="button" data-mz-dir="1,0" aria-label="Right">→</button>
+                    </div>
+                  </div>
+                </div>
               `}
             </aside>
           </div>
@@ -1373,8 +1459,8 @@
               </div>
               <button type="button" class="cml-btn" id="cmp-tt-canvas">${lg === 'en' ? 'Scrub on main canvas' : lg === 'zh' ? '在主画布播放' : 'Xem trực tiếp trên sơ đồ chính'}</button>
             </div>
-            <div class="cml-stage" style="flex:1">
-              <svg viewBox="0 0 ${maxX + 48} ${maxY + 48}" width="${maxX + 48}" height="${maxY + 48}">
+            <div class="cml-stage cml-fit" style="flex:1">
+              <svg viewBox="0 0 ${maxX + 48} ${maxY + 48}" preserveAspectRatio="xMidYMid meet">
                 ${tree.list.filter((n) => n.parentId && pos[n.id] && pos[n.parentId]).map((n) => {
                   const p = pos[n.parentId], c = pos[n.id];
                   const vis = activeIds.has(n.id) && activeIds.has(n.parentId);
@@ -1407,7 +1493,7 @@
       function renderPomodoro() {
         const lg = LANG();
         return `
-          <div class="cml-pane" style="max-width:680px">
+          <div class="cml-pane">
             <h4 style="margin:0;font-size:16px">${lg === 'en' ? 'Pomodoro Node Focus' : lg === 'zh' ? '节点番茄专注' : 'Ép xung tập trung (Pomodoro)'}</h4>
             <p class="cml-hint">${lg === 'en' ? 'Select one branch and start the timer. The rest of your mind map dims out while a live countdown floats right on that branch.' : lg === 'zh' ? '选择一个分支开启倒计时。画布其余部分将自动变暗虚化，倒计时悬浮在该节点上方。' : 'Chọn 1 nhánh và bấm bắt đầu: toàn bộ phần còn lại của sơ đồ sẽ mờ tối đi, chỉ giữ sáng nhánh đang làm kèm đồng hồ đếm ngược ngay trên ô.'}</p>
             <div class="cml-field">
@@ -1528,14 +1614,14 @@
         const selObj = nodes.find((x) => x.n.id === ug.selectedId) || nodes[0];
         return `
           <div class="cml-split">
-            <div class="cml-stage" style="flex-direction:column;gap:8px">
+            <div class="cml-stage cml-fit cmp-radar-stage">
               <div class="cmp-radar-legend">
                 <span><i style="background:#dc2626"></i>${lg === 'en' ? 'Urgent (0–1d)' : lg === 'zh' ? '紧急 (0–1天)' : 'Gấp (0–1 ngày)'}</span>
                 <span><i style="background:#b45309"></i>${lg === 'en' ? 'Soon (2–7d)' : lg === 'zh' ? '近期 (2–7天)' : 'Sắp tới (2–7 ngày)'}</span>
                 <span><i style="background:#0284c7"></i>${lg === 'en' ? 'Later' : lg === 'zh' ? '远期' : 'Còn xa'}</span>
                 <span><i style="background:#64748b"></i>${lg === 'en' ? 'No date' : lg === 'zh' ? '未设期限' : 'Chưa hẹn'}</span>
               </div>
-              <svg class="cmp-radar-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+              <svg class="cmp-radar-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
                 <circle cx="${cx}" cy="${cy}" r="${ringR[2]}" fill="none" stroke="var(--line,#cbd5e1)" stroke-dasharray="5 5"/>
                 <circle cx="${cx}" cy="${cy}" r="${ringR[1]}" fill="none" stroke="rgba(217,119,6,0.42)" stroke-dasharray="5 5"/>
                 <circle cx="${cx}" cy="${cy}" r="${ringR[0]}" fill="rgba(220,38,38,0.06)" stroke="rgba(220,38,38,0.48)"/>
@@ -1647,9 +1733,10 @@
 
       function fcStatusMeta(status) {
         const lg = LANG();
-        if (status === 'incorrect') return { cls: 'st-incorrect', card: 'is-incorrect', glyph: '✕', lbl: lg === 'en' ? 'Needs correction' : lg === 'zh' ? '需要修正' : 'Cần sửa' };
+        if (status === 'incorrect') return { cls: 'st-incorrect', card: 'is-incorrect', glyph: '✕', lbl: lg === 'en' ? 'Needs correction' : lg === 'zh' ? '需要修正' : 'Cần chỉnh sửa' };
         if (status === 'outdated') return { cls: 'st-outdated', card: 'is-outdated', glyph: '▲', lbl: lg === 'en' ? 'Outdated' : lg === 'zh' ? '需更新' : 'Cần cập nhật' };
-        if (status === 'unchanged_correct') return { cls: 'st-unchanged_correct', card: 'is-unchanged_correct', glyph: '✓', lbl: lg === 'en' ? 'Still accurate — Fresh ideas' : lg === 'zh' ? '依然正确 — 新建议' : 'Đúng như cũ — Gợi ý mới' };
+        if (status === 'unchanged_correct') return { cls: 'st-unchanged_correct', card: 'is-unchanged_correct', glyph: '✓', lbl: lg === 'en' ? 'Still accurate — Fresh ideas' : lg === 'zh' ? '依然正确 — 新建议' : 'Đúng nhưng cũ — Gợi ý mới' };
+        if (status === 'unverified') return { cls: 'st-unverified', card: 'is-unverified', glyph: '?', lbl: lg === 'en' ? 'Not enough source match' : lg === 'zh' ? '暂无直接依据' : 'Chưa đủ dữ liệu đối chiếu' };
         return { cls: 'st-correct', card: 'is-correct', glyph: '✓', lbl: lg === 'en' ? 'Accurate' : lg === 'zh' ? '准确' : 'Chính xác' };
       }
 
@@ -1659,7 +1746,7 @@
         const prevCount = tree.list.filter((n) => hist[n.id] && (hist[n.id].status === 'correct' || hist[n.id].status === 'unchanged_correct')).length;
         const selNode = (typeof sel !== 'undefined' && tree.byId[sel]) ? tree.byId[sel] : null;
         const hasDeviceAi = Boolean(window.LanguageModel || (window.ai && window.ai.languageModel));
-        const counts = { correct: 0, unchanged_correct: 0, outdated: 0, incorrect: 0 };
+        const counts = { correct: 0, unchanged_correct: 0, outdated: 0, incorrect: 0, unverified: 0 };
         fc.results.forEach((r) => { if (counts[r.status] != null) counts[r.status] += 1; });
         const engineLbl = fc.usedEngine === 'nano+wiki'
           ? (lg === 'en' ? 'On-device AI + Wikipedia' : lg === 'zh' ? '本地 AI + 维基百科' : 'AI cục bộ trên máy + Wikipedia')
@@ -1667,7 +1754,7 @@
             ? 'Gemini AI (Google Search)'
             : (lg === 'en' ? 'Wikipedia (No API key)' : lg === 'zh' ? '维基百科（免 API 密钥）' : 'Wikipedia (Không cần API key)');
         return `
-          <div class="cml-pane" style="max-width:920px">
+          <div class="cml-pane">
             <div class="cml-toolbar">
               <div class="cml-seg" style="display:flex;flex-wrap:wrap;width:auto">
                 <button type="button" class="${fc.scope === 'selected' ? 'on' : ''}" data-fc-scope="selected">${lg === 'en' ? 'Selected cell' : lg === 'zh' ? '当前节点' : 'Ô đang chọn'}</button>
@@ -1678,7 +1765,7 @@
               <div class="cml-row-btns" style="align-items:center">
                 <select id="cmp-fc-engine" class="cml-input" aria-label="Engine">
                   <option value="auto" ${fc.engine === 'auto' ? 'selected' : ''}>${lg === 'en' ? 'Free (Wikipedia + Local AI)' : lg === 'zh' ? '免费（维基 + 本地 AI）' : 'Miễn phí (Wikipedia + AI cục bộ)'}</option>
-                  <option value="wiki" ${fc.engine === 'wiki' ? 'selected' : ''}>${lg === 'en' ? 'Wikipedia only (No key)' : lg === 'zh' ? '仅维基百科（免密钥）' : 'Chỉ Wikipedia (Không cần key)'}</option>
+                  <option value="wiki" ${fc.engine === 'wiki' ? 'selected' : ''}>${lg === 'en' ? 'Wikipedia only (No key)' : lg === 'zh' ? '仅维基百科（免密钥）' : 'Chỉ Wikipedia (Không cần API key)'}</option>
                   <option value="gemini" ${fc.engine === 'gemini' ? 'selected' : ''}>Gemini AI (Search)</option>
                 </select>
                 <button type="button" class="cml-btn pri" id="cmp-fc-run" ${fc.busy ? 'disabled' : ''}>
@@ -1691,7 +1778,7 @@
                 ? `No API key needed in Free mode: verifies directly against live Wikipedia${hasDeviceAi ? ' and refines with on-device Chrome AI' : ''}. Mismatches offer a 1-click fix; unchanged accurate notes get fresh sub-branch ideas.`
                 : lg === 'zh'
                   ? `免费模式无需 API 密钥：直接对比实时维基百科${hasDeviceAi ? '并结合浏览器本地 AI 推理' : ''}。不一致项支持一键修正，依然正确的节点会推荐新子分支。`
-                  : `Chế độ Miễn phí không cần API key: đối chiếu trực tiếp Wikipedia${hasDeviceAi ? ' kết hợp AI cục bộ trên thiết bị' : ''}. Mục sai/cũ có gợi ý sửa 1 chạm; mục đúng như cũ sẽ gợi ý nhánh con mới.`}
+                  : `Chế độ Miễn phí không cần API key: đối chiếu trực tiếp Wikipedia${hasDeviceAi ? ' kết hợp AI cục bộ trên thiết bị' : ''}. Mục sai hoặc cũ có gợi ý chỉnh sửa 1 chạm; mục đúng nhưng cũ sẽ gợi ý thêm nhánh con mới.`}
               ${selNode && fc.scope === 'selected' ? ` <b>(${esc(selNode.t || selNode.title)})</b>` : ''}
               ${prevCount ? ` · <span class="cml-num">${lg === 'en' ? `${prevCount} verified earlier` : lg === 'zh' ? `已核查 ${prevCount} 项` : `Đã từng xác nhận đúng ${prevCount} ô`}</span>` : ''}
             </p>
@@ -1702,9 +1789,10 @@
             ${fc.results.length ? `
               <div class="cmp-fc-sum">
                 <span style="color:#059669">✓ ${counts.correct} ${lg === 'en' ? 'accurate' : lg === 'zh' ? '准确' : 'chính xác'}</span>
-                <span style="color:var(--acc,#2563eb)">✓ ${counts.unchanged_correct} ${lg === 'en' ? 'still accurate' : lg === 'zh' ? '依然正确' : 'đúng như cũ'}</span>
+                <span style="color:var(--acc,#2563eb)">✓ ${counts.unchanged_correct} ${lg === 'en' ? 'still accurate' : lg === 'zh' ? '依然正确' : 'đúng nhưng cũ'}</span>
                 <span style="color:#b45309">▲ ${counts.outdated} ${lg === 'en' ? 'outdated' : lg === 'zh' ? '需更新' : 'cần cập nhật'}</span>
-                <span style="color:#dc2626">✕ ${counts.incorrect} ${lg === 'en' ? 'needs fix' : lg === 'zh' ? '需修正' : 'cần sửa'}</span>
+                <span style="color:#dc2626">✕ ${counts.incorrect} ${lg === 'en' ? 'needs fix' : lg === 'zh' ? '需修正' : 'cần chỉnh sửa'}</span>
+                ${counts.unverified ? `<span style="color:var(--mute,#64748b)">? ${counts.unverified} ${lg === 'en' ? 'unverified' : lg === 'zh' ? '待核实' : 'chưa đủ nguồn đối chiếu'}</span>` : ''}
                 <span class="cml-hint" style="margin-left:auto">${esc(engineLbl)}${fc.checkedAt ? ` · ${esc(fc.checkedAt)}` : ''}</span>
               </div>
               <div class="cmp-fc-list">
@@ -1720,10 +1808,10 @@
                       ${r.explanation ? `<p class="cmp-fc-exp">${esc(r.explanation)}</p>` : ''}
                       ${r.suggestedText ? `
                         <div class="cmp-fc-fix">
-                          <span><b>${lg === 'en' ? 'Suggested:' : lg === 'zh' ? '建议改为：' : 'Gợi ý chỉnh:'}</b> ${esc(r.suggestedText)}</span>
+                          <span><b>${lg === 'en' ? 'Suggested:' : lg === 'zh' ? '建议改为：' : 'Gợi ý chỉnh sửa:'}</b> ${esc(r.suggestedText)}</span>
                           ${canEdit ? `
                             <button type="button" class="cml-btn pri" data-fc-apply="${i}" ${r.applied ? 'disabled' : ''} style="height:30px;padding:0 12px">
-                              ${r.applied ? (lg === 'en' ? '✓ Applied' : lg === 'zh' ? '✓ 已应用' : '✓ Đã cập nhật') : (r.status === 'outdated' ? (lg === 'en' ? 'Update' : lg === 'zh' ? '更新' : 'Cập nhật') : (lg === 'en' ? 'Apply fix' : lg === 'zh' ? '应用修正' : 'Áp dụng sửa'))}
+                              ${r.applied ? (lg === 'en' ? '✓ Applied' : lg === 'zh' ? '✓ 已应用' : '✓ Đã cập nhật') : (r.status === 'outdated' ? (lg === 'en' ? 'Update' : lg === 'zh' ? '更新' : 'Cập nhật') : (lg === 'en' ? 'Apply fix' : lg === 'zh' ? '应用修正' : 'Áp dụng chỉnh sửa'))}
                             </button>
                           ` : ''}
                         </div>
@@ -1805,11 +1893,11 @@
         const hasSpeech = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
         const parentNode = (typeof find === 'function' && typeof S !== 'undefined' && S && S.root) ? (find(S.root, sel) || S.root) : null;
         return `
-          <div class="cml-pane" style="max-width:860px">
+          <div class="cml-pane">
             <div class="cml-toolbar">
               <div class="cml-row-btns" style="align-items:center">
                 <button type="button" class="cmp-mic-btn ${vc.recording ? 'rec' : ''}" id="cmp-vc-mic" ${hasSpeech ? '' : 'disabled'}>
-                  ${vc.recording ? `${lg === 'en' ? 'Stop' : 'Dừng ghi'} (${vc.countdown}s)` : (lg === 'en' ? 'Record voice' : lg === 'zh' ? '开始录音' : 'Bấm nói nhanh (15s)')}
+                  ${vc.recording ? `${lg === 'en' ? 'Stop' : 'Dừng ghi'} (${vc.countdown}s)` : (lg === 'en' ? 'Record voice' : lg === 'zh' ? '开始录音' : 'Bấm nói nhanh (15 giây)')}
                 </button>
                 <span class="cml-hint">${parentNode ? `${lg === 'en' ? 'Target' : 'Nhánh đích'}: <b>${esc(parentNode.t)}</b>` : ''}</span>
               </div>
@@ -1990,8 +2078,8 @@
               : [];
             fc.results = rawResults.map((r) => {
               const orig = byId.get(r.id);
-              const status = ['correct', 'incorrect', 'outdated', 'unchanged_correct'].includes(r.status) ? r.status : 'correct';
-              if (orig && !orig.isCustom) {
+              const status = ['correct', 'incorrect', 'outdated', 'unchanged_correct', 'unverified'].includes(r.status) ? r.status : 'unverified';
+              if (orig && !orig.isCustom && status !== 'unverified') {
                 hist[orig.id] = {
                   status,
                   checkedText: orig.text,

@@ -506,32 +506,30 @@
         box-sizing: border-box;
         z-index: 99980;
         display: none;
-        align-items: center;
-        justify-content: center;
-        padding: 16px;
+        align-items: stretch;
+        justify-content: stretch;
+        padding: 0;
         overflow: hidden;
-        background: rgba(15, 23, 42, 0.56);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
+        background: var(--panel-solid, var(--panel, #fff));
       }
       #cml-ov *, #cml-ov *::before, #cml-ov *::after {
         box-sizing: border-box;
       }
       #cml-ov.open { display: flex; }
       .cml-dlg {
-        width: min(1220px, 100%);
-        max-width: 100%;
-        height: min(88dvh, 860px);
-        max-height: 100%;
+        width: 100%;
+        max-width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
         min-width: 0;
         min-height: 0;
         display: flex;
         flex-direction: column;
         background: var(--panel-solid, var(--panel, #fff));
         color: var(--ink, #0f172a);
-        border: 1px solid var(--line, rgba(15,23,42,.14));
-        border-radius: 20px;
-        box-shadow: 0 30px 72px rgba(2, 6, 23, 0.44);
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
         overflow: hidden;
         user-select: text;
       }
@@ -541,7 +539,7 @@
         justify-content: space-between;
         gap: 12px;
         min-width: 0;
-        padding: 14px 18px;
+        padding: max(10px, env(safe-area-inset-top, 10px)) 18px 10px;
         border-bottom: 1px solid var(--line, rgba(15,23,42,.12));
         background: color-mix(in srgb, var(--panel-solid, #fff) 90%, var(--soft, #f1f5f9));
         flex: none;
@@ -552,38 +550,48 @@
       }
       .cml-hd h3 {
         margin: 0;
-        font-size: 16.5px;
+        font-size: 16px;
         font-weight: 700;
         letter-spacing: -0.015em;
         color: var(--ink, #0f172a);
       }
       .cml-hd-sub {
-        font-size: 12px;
+        font-size: 11.5px;
         color: var(--mute, #64748b);
-        margin-top: 2px;
-        line-height: 1.35;
+        margin-top: 1px;
+        line-height: 1.3;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .cml-tabs {
         display: flex;
         gap: 4px;
         min-width: 0;
         max-width: 100%;
-        padding: 8px 16px;
+        padding: 6px 18px 7px;
         border-bottom: 1px solid var(--line, rgba(15,23,42,.1));
         background: var(--panel-solid, #fff);
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
         scrollbar-width: thin;
+        scrollbar-color: color-mix(in srgb, var(--line, #cbd5e1) 55%, transparent) transparent;
         flex: none;
+      }
+      .cml-tabs::-webkit-scrollbar { height: 4px; }
+      .cml-tabs::-webkit-scrollbar-track { background: transparent; }
+      .cml-tabs::-webkit-scrollbar-thumb {
+        background: color-mix(in srgb, var(--line, #cbd5e1) 55%, transparent);
+        border-radius: 99px;
       }
       .cml-tabs button {
         border: 1px solid transparent;
         background: transparent;
         color: var(--mute, #64748b);
-        padding: 8px 13px;
+        padding: 7px 12px;
         border-radius: 9px;
         font-family: inherit;
-        font-size: 13px;
+        font-size: 12.5px;
         font-weight: 600;
         white-space: nowrap;
         flex-shrink: 0;
@@ -672,8 +680,9 @@
       .cml-split {
         flex: 1;
         min-height: 0;
+        height: 100%;
         display: grid;
-        grid-template-columns: minmax(0, 1fr) 310px;
+        grid-template-columns: minmax(0, 1fr) 332px;
       }
       .cml-stage {
         position: relative;
@@ -684,10 +693,16 @@
           radial-gradient(color-mix(in srgb, var(--line, #cbd5e1) 58%, transparent) 1px, transparent 1px),
           var(--soft, #f8fafc);
         background-size: 22px 22px;
-        padding: 14px;
+        padding: 12px;
         display: flex;
         align-items: safe center;
         justify-content: safe center;
+      }
+      .cml-stage.cml-fit {
+        overflow: hidden;
+        padding: 10px;
+        align-items: center;
+        justify-content: center;
       }
       .cml-stage svg {
         display: block;
@@ -696,10 +711,24 @@
         flex-shrink: 0;
         overflow: visible;
       }
+      .cml-stage.cml-fit svg {
+        width: 100%;
+        height: 100%;
+        max-width: 100%;
+        max-height: 100%;
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 0;
+        overflow: visible;
+      }
       .cml-stage svg.cmp-radar-svg {
         width: 100%;
-        max-width: 680px;
-        height: auto;
+        max-width: 100%;
+        height: 100%;
+        max-height: 100%;
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 0;
         overflow: hidden;
       }
       .cml-edge {
@@ -775,10 +804,10 @@
       .cml-deck {
         border-left: 1px solid var(--line, rgba(15,23,42,.12));
         background: var(--panel-solid, #fff);
-        padding: 16px;
+        padding: 12px 14px max(12px, env(safe-area-inset-bottom, 12px));
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 10px;
         overflow-y: auto;
         min-height: 0;
       }
@@ -893,22 +922,23 @@
       /* ===== SCROLLABLE STUDY GAME PANES ===== */
       .cml-pane {
         flex: 1;
+        width: 100%;
         min-width: 0;
         max-width: 100%;
         min-height: 0;
         overflow-y: auto;
-        padding: 18px 22px 24px;
+        padding: 14px 20px max(16px, env(safe-area-inset-bottom, 16px));
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 12px;
       }
       .cml-toolbar {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
+        gap: 10px;
         flex-wrap: wrap;
-        padding-bottom: 12px;
+        padding-bottom: 10px;
         border-bottom: 1px solid var(--line, rgba(15,23,42,.1));
       }
 
@@ -916,23 +946,26 @@
       .cml-match-grid {
         display: grid;
         grid-template-columns: 1fr 1fr;
-        gap: 14px 20px;
+        gap: 10px 18px;
+        flex: 1;
+        min-height: 0;
+        align-content: start;
       }
       .cml-match-col {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 7px;
       }
       .cml-tile {
         text-align: left;
-        padding: 12px 14px;
-        border-radius: 11px;
+        padding: 9px 13px;
+        border-radius: 10px;
         border: 1px solid var(--line, rgba(15,23,42,.15));
         background: var(--soft, #f1f5f9);
         color: var(--ink, #0f172a);
         font-family: inherit;
         font-size: 13px;
-        line-height: 1.4;
+        line-height: 1.35;
         cursor: pointer;
         transition: border-color 140ms ease, background 140ms ease, transform 120ms ease, opacity 180ms ease;
       }
@@ -974,8 +1007,9 @@
       }
       .cml-cloze-row input {
         flex: 1;
-        max-width: 300px;
-        height: 34px;
+        min-width: 160px;
+        max-width: 520px;
+        height: 36px;
         padding: 0 10px;
         border-radius: 8px;
         border: 1px solid var(--line, rgba(15,23,42,.2));
@@ -1002,7 +1036,8 @@
         display: flex;
         flex-direction: column;
         gap: 8px;
-        max-width: 680px;
+        width: 100%;
+        max-width: 100%;
       }
       .cml-seq-item {
         display: flex;
@@ -1036,7 +1071,8 @@
 
       /* Speed Quiz */
       .cml-quiz-card {
-        max-width: 720px;
+        width: 100%;
+        max-width: 100%;
         display: flex;
         flex-direction: column;
         gap: 14px;
@@ -1208,22 +1244,22 @@
       }
       @media (max-width: 820px) {
         #cml-ov {
-          padding: max(6px, env(safe-area-inset-top, 6px)) 6px max(6px, env(safe-area-inset-bottom, 6px)) 6px;
+          padding: 0;
           align-items: stretch;
         }
         .cml-dlg {
           width: 100%;
-          height: 100%;
-          max-height: 100%;
-          border-radius: 14px;
+          height: 100dvh;
+          max-height: 100dvh;
+          border-radius: 0;
         }
         .cml-split {
           grid-template-columns: minmax(0, 1fr);
-          grid-template-rows: minmax(250px, 50%) minmax(0, 1fr);
+          grid-template-rows: minmax(0, 52%) minmax(0, 48%);
         }
-        .cml-stage { padding: 10px; }
-        .cml-deck { border-left: 0; border-top: 1px solid var(--line, rgba(15,23,42,.12)); padding: 12px 14px; }
-        .cml-pane { padding: 14px 14px 20px; }
+        .cml-stage { padding: 8px; }
+        .cml-deck { border-left: 0; border-top: 1px solid var(--line, rgba(15,23,42,.12)); padding: 10px 12px max(10px, env(safe-area-inset-bottom, 10px)); gap: 8px; }
+        .cml-pane { padding: 12px 12px max(16px, env(safe-area-inset-bottom, 16px)); }
         .cml-match-grid, .cml-quiz-opts { grid-template-columns: 1fr; }
       }
       @media (max-width: 560px) {
@@ -1855,8 +1891,8 @@
 
       return `
         <div class="cml-split">
-          <div class="cml-stage">
-            <svg id="cml-chain-svg" viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}">
+          <div class="cml-stage cml-fit">
+            <svg id="cml-chain-svg" viewBox="0 0 ${layout.width} ${layout.height}" preserveAspectRatio="xMidYMid meet">
               ${edgesHtml}
               ${nodesHtml}
             </svg>
