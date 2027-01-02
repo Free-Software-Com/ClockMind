@@ -1634,6 +1634,30 @@
     updateImpFilterBar(counts);
   }
 
+  let impPosBound = false;
+  function positionImpBar() {
+    const bar = document.getElementById('cmx-imp-bar');
+    if (!bar || !bar.classList.contains('show')) return;
+    const tabsEl = document.getElementById('tabs');
+    const tabsStyle = tabsEl ? window.getComputedStyle(tabsEl) : null;
+    const tabsRect = (tabsEl && tabsStyle && tabsStyle.display !== 'none' && tabsStyle.visibility !== 'hidden')
+      ? tabsEl.getBoundingClientRect()
+      : null;
+
+    bar.style.left = '';
+    bar.style.right = '';
+    bar.style.maxWidth = '';
+
+    if (!tabsRect || tabsRect.width < 10) {
+      bar.style.bottom = 'calc(12px + env(safe-area-inset-bottom, 0px))';
+      return;
+    }
+
+    // Center marks pill 24px above map page tabs
+    const aboveTab = Math.round(window.innerHeight - tabsRect.top + 24);
+    bar.style.bottom = aboveTab + 'px';
+  }
+
   function updateImpFilterBar(counts) {
     let bar = document.getElementById('cmx-imp-bar');
     if (!bar) {
@@ -1648,10 +1672,19 @@
         decorateSvgImportance();
       });
     }
+    if (!impPosBound) {
+      impPosBound = true;
+      window.addEventListener('resize', () => requestAnimationFrame(positionImpBar));
+      const tabsEl = document.getElementById('tabs');
+      if (tabsEl && typeof MutationObserver !== 'undefined') {
+        new MutationObserver(() => requestAnimationFrame(positionImpBar))
+          .observe(tabsEl, { childList: true, subtree: true, characterData: true, attributes: true });
+      }
+    }
     const total = Object.values(counts || {}).reduce((a, b) => a + (b || 0), 0);
     const homeOpen = document.getElementById('home')?.style.display === 'block';
     if (total === 0 || homeOpen) {
-      bar.classList.remove('show');
+      bar.classList.remove('show', 'beside-tabs');
       return;
     }
     bar.classList.add('show');
@@ -1662,6 +1695,8 @@
           <span>${escHtml(l.icon)}</span><span>${escHtml(impLabel(l))}</span><b>${counts[l.id]}</b>
         </button>`).join('')}
     `;
+    positionImpBar();
+    requestAnimationFrame(positionImpBar);
   }
 
   function openImpManagerModal(applyAfterId) {
